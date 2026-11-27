@@ -1,0 +1,16 @@
+# Build output and IDE files
+**/bin/
+**/obj/
+.vs/
+**/*.user
+**/*.http
+
+# Tests are not part of the runtime image
+Tests/
+
+# Real 2C2P credentials live here: they must never enter the image
+**/appsettings.Development.json
+**/appsettings.Development.example.json
+
+Dockerfile
+.dockerignore
