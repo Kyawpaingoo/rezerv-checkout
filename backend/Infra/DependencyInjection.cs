@@ -2,6 +2,7 @@ using Application.Abstractions;
 using Infra.HealthChecks;
 using Infra.Persistence;
 using Infra.Persistence.Repositories;
+using Infra.Redis;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,9 @@ public static class DependencyInjection
             redisOptions.AbortOnConnectFail = false;
             return ConnectionMultiplexer.Connect(redisOptions);
         });
+
+        services.AddSingleton<IDistributedLock, RedisDistributedLock>();
+        services.AddSingleton<ICacheService, RedisCacheService>();
 
         // MySQL down = Unhealthy (HTTP 503): no payment can be recorded.
         // Redis down = Degraded (HTTP 200): checkout still works, the DB unique index is the guard.
