@@ -1,3 +1,4 @@
+using Application.CustomerCards;
 using Application.Customers;
 using Application.Products;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,7 @@ public static class DependencyInjection
     {
         services.AddScoped<CustomerService>();
         services.AddScoped<ProductService>();
+        services.AddScoped<CustomerCardService>();
 
         return services;
     }

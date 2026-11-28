@@ -13,6 +13,8 @@ namespace Infra;
 
 public static class DependencyInjection
 {
+    private const int RedisCommandTimeoutMilliseconds = 1000;
+
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("MySql")
@@ -23,6 +25,7 @@ public static class DependencyInjection
 
         services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<ICustomerCardRepository, CustomerCardRepository>();
 
         var redisConnectionString = configuration.GetConnectionString("Redis")
             ?? throw new InvalidOperationException("ConnectionStrings:Redis is missing.");
@@ -33,6 +36,12 @@ public static class DependencyInjection
         {
             var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
             redisOptions.AbortOnConnectFail = false;
+
+            // Without these, a command waits up to 5 s for a reconnect, so every request would hang
+            // while Redis is down. Fail at once with no connection, and give a stuck Redis 1 s.
+            redisOptions.BacklogPolicy = BacklogPolicy.FailFast;
+            redisOptions.AsyncTimeout = RedisCommandTimeoutMilliseconds;
+
             return ConnectionMultiplexer.Connect(redisOptions);
         });
 

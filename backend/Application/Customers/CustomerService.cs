@@ -15,7 +15,7 @@ public class CustomerService(ICustomerRepository customerRepository, ICacheServi
         var customers = await customerRepository.GetAllAsync(cancellationToken);
         var response = customers.Select(CustomerResponse.From).ToList();
 
-        await cache.SetAsync(LookupCache.AllCustomersKey, response, LookupCache.Duration, cancellationToken);
+        await cache.SetAsync(LookupCache.AllCustomersKey, response, LookupCache.LookupDuration, cancellationToken);
         return response;
     }
 
@@ -35,7 +35,7 @@ public class CustomerService(ICustomerRepository customerRepository, ICacheServi
         }
 
         var response = CustomerResponse.From(customer);
-        await cache.SetAsync(cacheKey, response, LookupCache.Duration, cancellationToken);
+        await cache.SetAsync(cacheKey, response, LookupCache.LookupDuration, cancellationToken);
         return response;
     }
 }

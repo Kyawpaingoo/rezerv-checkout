@@ -15,7 +15,7 @@ public class ProductService(IProductRepository productRepository, ICacheService 
         var products = await productRepository.GetAllAsync(cancellationToken);
         var response = products.Select(ProductResponse.From).ToList();
 
-        await cache.SetAsync(LookupCache.AllProductsKey, response, LookupCache.Duration, cancellationToken);
+        await cache.SetAsync(LookupCache.AllProductsKey, response, LookupCache.LookupDuration, cancellationToken);
         return response;
     }
 
@@ -35,7 +35,7 @@ public class ProductService(IProductRepository productRepository, ICacheService 
         }
 
         var response = ProductResponse.From(product);
-        await cache.SetAsync(cacheKey, response, LookupCache.Duration, cancellationToken);
+        await cache.SetAsync(cacheKey, response, LookupCache.LookupDuration, cancellationToken);
         return response;
     }
 }
