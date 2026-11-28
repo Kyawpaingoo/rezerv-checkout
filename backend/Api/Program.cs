@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Application;
 using Infra;
 using Microsoft.OpenApi;
 
@@ -5,7 +7,7 @@ const string FrontendCorsPolicy = "Frontend";
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 // The Next.js app calls this API from the browser on another origin (localhost:3000 -> localhost:5218).
@@ -17,29 +19,43 @@ builder.Services.AddCors(options =>
         .WithMethods("GET", "POST")
         .WithHeaders("Content-Type", "Idempotency-Key")));
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-// OpenAPI document at /swagger/v1/swagger.json, browsable UI at /swagger.
+builder.Services.AddProblemDetails();
+
 builder.Services.AddSwaggerGen(options =>
+{
     options.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "Rezerv Checkout API",
         Version = "v1",
         Description = "SGD checkout through the 2C2P Payment API v4.3 sandbox.",
-    }));
+    });
+
+    options.SupportNonNullableReferenceTypes();
+
+    // XML comments give Swagger the endpoint summaries and the <example> values of the DTOs.
+    foreach (var xmlFile in new[] { "Api.xml", "Application.xml" })
+    {
+        options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, xmlFile));
+    }
+});
 
 var app = builder.Build();
 
 // Create/upgrade the schema and insert seed data before serving requests.
 await app.Services.MigrateDatabaseAsync();
 
-// Configure the HTTP request pipeline.
+// Unhandled exceptions → 500 problem details; bare error status codes (e.g. unmatched route 404) → problem details.
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/swagger/v1/swagger.json", "Rezerv Checkout API v1"));
 
-    // Nothing is served at "/", so send it to the API docs instead of a 404.
     app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 }
 

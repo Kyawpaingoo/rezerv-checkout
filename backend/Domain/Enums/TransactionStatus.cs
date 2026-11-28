@@ -2,12 +2,11 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace Domain.Enums
+namespace Domain.Enums;
+
+public enum TransactionStatus
 {
-    public enum TransactionStatus
-    {
-        Pending,
-        Succeeded,
-        Failed
-    }
+    Pending,
+    Succeeded,
+    Failed
 }

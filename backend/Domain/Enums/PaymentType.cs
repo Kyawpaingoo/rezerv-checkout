@@ -2,11 +2,10 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace Domain.Enums
+namespace Domain.Enums;
+
+public enum PaymentType
 {
-    public enum PaymentType
-    {
-        OneTime,
-        Recurring
-    }
+    OneTime,
+    Recurring
 }
