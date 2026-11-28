@@ -255,6 +255,12 @@ namespace Infra.Persistence.Migrations
                         .HasColumnType("varchar(20)")
                         .HasColumnName("payment_channel");
 
+                    b.Property<string>("PaymentProvider")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasColumnName("payment_provider");
+
                     b.Property<string>("PaymentToken")
                         .HasMaxLength(255)
                         .HasColumnType("varchar(255)")

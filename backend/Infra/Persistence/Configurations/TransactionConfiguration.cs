@@ -22,6 +22,7 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
         builder.Property(t => t.Status).HasColumnName("status")
             .HasConversion<string>()
             .HasColumnType("enum('Pending','Succeeded','Failed')");
+        builder.Property(t => t.PaymentProvider).HasColumnName("payment_provider").HasMaxLength(20);
         builder.Property(t => t.PaymentToken).HasColumnName("payment_token").HasMaxLength(255);
         builder.Property(t => t.PaymentChannel).HasColumnName("payment_channel").HasMaxLength(20);
         builder.Property(t => t.MaskedCardNo).HasColumnName("masked_card_no").HasMaxLength(30);

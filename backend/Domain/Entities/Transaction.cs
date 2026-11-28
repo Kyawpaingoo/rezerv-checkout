@@ -14,6 +14,7 @@ public class Transaction
     public decimal Amount { get; set; }           // copied from Product.Price at checkout
     public string Currency { get; set; }
     public TransactionStatus Status { get; set; }
+    public string PaymentProvider { get; set; }   // IPaymentGateway.ProviderName, e.g. "2C2P"
 
     public string? PaymentToken { get; set; }     // from 2C2P Payment Token response
     public string? PaymentChannel { get; set; }   // notification channelCode
