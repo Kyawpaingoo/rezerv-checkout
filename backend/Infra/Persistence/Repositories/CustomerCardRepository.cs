@@ -15,4 +15,13 @@ internal sealed class CustomerCardRepository(CheckoutDbContext db) : ICustomerCa
             .OrderByDescending(c => c.Id)
             .ToListAsync(cancellationToken);
     }
+
+    // Filtering on both ids is the ownership check. Another customer's card gives the same null as a
+    // missing card, so checkout cannot reveal which card ids exist for other customers.
+    public async Task<CustomerCard?> GetForCustomerAsync(int cardId, int customerId, CancellationToken cancellationToken)
+    {
+        return await db.CustomerCards
+            .AsNoTracking()
+            .SingleOrDefaultAsync(c => c.Id == cardId && c.CustomerId == customerId, cancellationToken);
+    }
 }
