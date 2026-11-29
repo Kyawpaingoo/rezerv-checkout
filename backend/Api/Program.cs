@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Api.ErrorHandling;
 using Application;
 using Infra;
 using Microsoft.OpenApi;
@@ -23,6 +24,7 @@ builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
 
 builder.Services.AddSwaggerGen(options =>
 {
@@ -47,7 +49,8 @@ var app = builder.Build();
 // Create/upgrade the schema and insert seed data before serving requests.
 await app.Services.MigrateDatabaseAsync();
 
-// Unhandled exceptions → 500 problem details; bare error status codes (e.g. unmatched route 404) → problem details.
+// Known Application exceptions → 400/409/502 (ApplicationExceptionHandler); any other exception →
+// 500 problem details; bare error status codes (e.g. unmatched route 404) → problem details.
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 

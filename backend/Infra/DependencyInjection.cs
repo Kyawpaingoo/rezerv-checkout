@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<ICustomerCardRepository, CustomerCardRepository>();
+        services.AddScoped<ITransactionRepository, TransactionRepository>();
 
         var redisConnectionString = configuration.GetConnectionString("Redis")
             ?? throw new InvalidOperationException("ConnectionStrings:Redis is missing.");
