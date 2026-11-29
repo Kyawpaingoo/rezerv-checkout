@@ -57,8 +57,9 @@ export function getTransaction(invoiceNo: string, signal?: AbortSignal): Promise
   });
 }
 
-// Asks 2C2P Payment Inquiry for a Pending saved-card payment (e.g. after 3-D Secure) and returns the
-// fresh status. The API returns other transactions unchanged, so it is safe to call for any invoice.
+// Asks 2C2P Payment Inquiry about a Pending payment and returns the fresh status: it confirms a saved-card
+// payment after 3-D Secure, and settles a hosted-page payment whose notification never comes (e.g. the
+// customer cancelled). The API returns final transactions unchanged, so it is safe to call for any invoice.
 export function inquireTransaction(invoiceNo: string, signal?: AbortSignal): Promise<Transaction> {
   return request(`${browserApiUrl}/api/transactions/${encodeURIComponent(invoiceNo)}/inquiry`, {
     method: "POST",

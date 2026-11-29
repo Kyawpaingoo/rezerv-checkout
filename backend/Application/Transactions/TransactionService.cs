@@ -31,8 +31,8 @@ public class TransactionService(
         return TransactionResponse.From(transaction, product, paymentMethod);
     }
 
-    // Asks Payment Inquiry for a Pending saved-card payment (e.g. after 3-D Secure), then returns the
-    // fresh status. Other transactions are returned unchanged. Returns null when the invoice doesn't exist.
+    // Asks Payment Inquiry about a Pending payment (see PaymentInquiryService for what it may change),
+    // then returns the fresh status. Returns null when the invoice doesn't exist.
     public async Task<TransactionResponse?> InquireAsync(string invoiceNo, CancellationToken ct)
     {
         var transaction = await transactionRepository.GetByInvoiceNoAsync(invoiceNo, ct);

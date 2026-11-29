@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Application.Checkout;
+using Application.Payments;
+using Domain.Entities;
 using Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +22,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
     // Seed data (see CustomerConfiguration / ProductConfiguration).
     private const int SeededCustomerId = 1;
     private const int SeededOneTimeProductId = 1;
+    private const decimal SeededOneTimeProductPrice = 25.00m;
 
     // Long enough that all parallel requests arrive while the first one is still "inside 2C2P".
     private static readonly TimeSpan GatewayDelay = TimeSpan.FromMilliseconds(500);
@@ -79,6 +82,51 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         Assert.Equal(0, gateway.CallCount);
     }
 
+    [Fact]
+    public async Task SavedCard_IsChargedAndConfirmedByInquiry()
+    {
+        // Through real MySQL: Inquiry must see the payment token that checkout stored after Payment Token.
+        var gateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => new PaymentResult(
+                invoiceNo, SeededOneTimeProductPrice, "SGD", PaymentOutcome.Succeeded, "0000", "Transaction is successful.",
+                PaymentChannel: "VI", MaskedCardNo: "411111XXXXXX1111", ProviderRef: "tran-ref-1", CustomerToken: null),
+        };
+        await using var api = fixture.CreateApi(gateway);
+        using var client = api.CreateClient();
+        var cardId = await SeedCardAsync();
+        var key = NewKey();
+
+        using var response = await PostCheckoutAsync(client, key, new CheckoutRequest(SeededCustomerId, SeededOneTimeProductId, cardId));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await ReadCheckoutAsync(response);
+        Assert.Equal(TransactionStatus.Succeeded, body.Status);
+        Assert.Null(body.RedirectUrl);
+        Assert.Equal(1, gateway.SavedCardCallCount);
+        Assert.Equal(1, gateway.InquiryCallCount);
+
+        var stored = await GetTransactionAsync(key);
+        Assert.Equal(TransactionStatus.Succeeded, stored.Status);
+        Assert.Equal(cardId, stored.CustomerCardId);
+    }
+
+    private async Task<int> SeedCardAsync()
+    {
+        var card = new CustomerCard
+        {
+            CustomerId = SeededCustomerId,
+            CustomerToken = $"token-{Guid.NewGuid():N}",
+            MaskedCardNo = "411111XXXXXX1111",
+            CreatedAt = DateTime.UtcNow,
+        };
+
+        await using var db = fixture.CreateDbContext();
+        db.CustomerCards.Add(card);
+        await db.SaveChangesAsync();
+        return card.Id;
+    }
+
     private async Task AssertExactlyOnePaymentAsync(
         FakePaymentGateway gateway, string key, IReadOnlyList<HttpResponseMessage> responses)
     {
@@ -109,17 +157,18 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         return await Task.WhenAll(requests);
     }
 
-    private static Task<HttpResponseMessage> PostCheckoutAsync(HttpClient client, string key)
+    private static Task<HttpResponseMessage> PostCheckoutAsync(
+        HttpClient client, string key, CheckoutRequest? checkoutRequest = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, CheckoutPath)
         {
-            Content = JsonContent.Create(NewCheckoutRequest()),
+            Content = JsonContent.Create(checkoutRequest ?? NewCheckoutRequest()),
         };
         request.Headers.Add(IdempotencyKeyHeader, key);
         return client.SendAsync(request);
     }
 
-    private async Task<Domain.Entities.Transaction> GetTransactionAsync(string key)
+    private async Task<Transaction> GetTransactionAsync(string key)
     {
         await using var db = fixture.CreateDbContext();
         return await db.Transactions.AsNoTracking().SingleAsync(t => t.IdempotencyKey == key);

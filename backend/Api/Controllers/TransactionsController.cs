@@ -24,11 +24,14 @@ public class TransactionsController(TransactionService transactionService) : Con
         return Ok(transaction);
     }
 
-    /// <summary>Confirms a Pending saved-card payment with 2C2P Payment Inquiry, then returns its status.</summary>
+    /// <summary>Asks 2C2P Payment Inquiry about a Pending payment, then returns its status.</summary>
     /// <remarks>
-    /// The result page calls this when the browser comes back from 3-D Secure, and on "Check again".
-    /// Only a Pending saved-card payment is sent to 2C2P. Any other transaction is returned unchanged:
-    /// hosted-page payments are confirmed by the backend notification.
+    /// The result page calls this while it polls after 3-D Secure or the hosted page. The answer is applied
+    /// like a backend notification (verified, amount and currency checked, only while Pending). For a
+    /// hosted-page payment it covers the case where no notification comes, e.g. the customer cancelled on
+    /// the 2C2P page (0003 -> Failed). "Pending" or "transaction not found" answers leave it Pending.
+    /// A transaction that is not Pending, or that never got a payment token, is returned unchanged without
+    /// calling 2C2P.
     /// </remarks>
     [HttpPost("{invoiceNo}/inquiry")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

@@ -34,13 +34,17 @@ public class SavedCardPayment(
         // returns this response instead of "in progress" (see CheckoutService.Replay).
         await transactionRepository.SetPaymentSessionAsync(transaction.Id, paymentToken, null, CancellationToken.None);
 
-        await inquiryService.ConfirmAsync(transaction, CancellationToken.None);
+        // Inquiry checks the row as stored (with its payment token now), not the copy checkout created.
+        var answered = await ReadTransactionAsync(transaction.InvoiceNo);
+        await inquiryService.ConfirmAsync(answered, CancellationToken.None);
 
-        var confirmed = await transactionRepository.GetByInvoiceNoAsync(transaction.InvoiceNo, CancellationToken.None)
-            ?? throw new InvalidOperationException($"Transaction {transaction.InvoiceNo} disappeared during checkout.");
-
+        var confirmed = await ReadTransactionAsync(transaction.InvoiceNo);
         return CheckoutResponse.From(confirmed);
     }
+
+    private async Task<Transaction> ReadTransactionAsync(string invoiceNo) =>
+        await transactionRepository.GetByInvoiceNoAsync(invoiceNo, CancellationToken.None)
+            ?? throw new InvalidOperationException($"Transaction {invoiceNo} disappeared during checkout.");
 
     // Returns null when the provider could not be reached or answered with something unreadable.
     // The card may still have been charged, so that is not a failure: Payment Inquiry decides.

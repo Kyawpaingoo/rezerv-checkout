@@ -62,7 +62,8 @@ if (app.Environment.IsDevelopment())
     app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 }
 
-app.UseHttpsRedirection();
+// No UseHttpsRedirection: the API is served over HTTP (compose, or behind a TLS-terminating tunnel), and a
+// redirect would answer 2C2P's notification POST with a 307 to a localhost HTTPS port it can't reach.
 
 app.UseCors(FrontendCorsPolicy);
 

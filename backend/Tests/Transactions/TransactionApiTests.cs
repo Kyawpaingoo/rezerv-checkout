@@ -123,9 +123,58 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
     }
 
     [Fact]
-    public async Task Inquiry_HostedPagePayment_IsLeftToTheNotification()
+    public async Task Inquiry_HostedPagePaymentConfirmedByInquiry_MarksSucceeded()
     {
-        var paymentGateway = new FakePaymentGateway();
+        // The fallback for a lost backend notification.
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => SuccessResult(invoiceNo, customerToken: null),
+        };
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+
+        using var response = await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(TransactionStatus.Succeeded, body.Status);
+        Assert.Equal("411111XXXXXX1111", body.MaskedCardNo);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task Inquiry_HostedPagePaymentCancelled_MarksFailedWithTheReason()
+    {
+        // 2C2P sends no backend notification when the customer cancels on the hosted page: Inquiry settles it.
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => UnpaidResult(invoiceNo, PaymentOutcome.Failed, "0003", "Transaction is cancelled."),
+        };
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+
+        using var response = await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(TransactionStatus.Failed, body.Status);
+        Assert.Equal("Transaction is cancelled.", body.FailureReason);
+
+        // What the result page's "Go back" needs to preselect the same purchase.
+        Assert.Equal(SeededCustomerId, body.CustomerId);
+        Assert.Equal(SeededRecurringProductId, body.ProductId);
+    }
+
+    [Fact]
+    public async Task Inquiry_HostedPagePaymentNotStartedYet_StaysPending()
+    {
+        // The customer is still on the hosted page: 2C2P has no payment yet, which must not fail the row.
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => UnpaidResult(invoiceNo, PaymentOutcome.Pending, "2002", "Transaction not found."),
+        };
         await using var api = fixture.CreateApi(paymentGateway);
         using var client = api.CreateClient();
         var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
@@ -135,7 +184,52 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
         Assert.Equal(TransactionStatus.Pending, body.Status);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task Inquiry_HostedPageWithoutPaymentToken_DoesNotCallTheGateway()
+    {
+        // Checkout never got a payment page back, so the customer can't have paid.
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => SuccessResult(invoiceNo, customerToken: null),
+        };
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending, paymentToken: null);
+
+        using var response = await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(TransactionStatus.Pending, body.Status);
         Assert.Equal(0, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task Inquiry_RecurringHostedPageSuccessWithToken_SavesTheCardOnce()
+    {
+        var customerToken = $"token-{Guid.NewGuid():N}";
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => SuccessResult(invoiceNo, customerToken),
+        };
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+
+        // Asked twice (e.g. return + "Check again"): the second answer finds the row already final.
+        await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+        await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        await using var db = fixture.CreateDbContext();
+        var cards = await db.CustomerCards.Where(c => c.CustomerToken == customerToken).ToListAsync();
+        var card = Assert.Single(cards);
+        var stored = await db.Transactions.SingleAsync(t => t.Id == transaction.Id);
+        Assert.Equal(TransactionStatus.Succeeded, stored.Status);
+        Assert.Equal(card.Id, stored.CustomerCardId);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
     [Fact]
@@ -150,7 +244,9 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
     }
 
     // Call after the API host has started: it creates the schema on startup.
-    private async Task<Transaction> SeedTransactionAsync(TransactionStatus status, bool withSavedCard = false)
+    // A seeded row has its payment token by default, as after 2C2P answered checkout.
+    private async Task<Transaction> SeedTransactionAsync(
+        TransactionStatus status, bool withSavedCard = false, string? paymentToken = FakePaymentGateway.PaymentToken)
     {
         var unique = Guid.NewGuid().ToString("N");
         var transaction = new Transaction
@@ -163,6 +259,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
             Currency = "SGD",
             Status = status,
             PaymentProvider = "2C2P",
+            PaymentToken = paymentToken,
             CreatedAt = DateTime.UtcNow,
         };
 
@@ -182,4 +279,12 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         await db.SaveChangesAsync();
         return transaction;
     }
+
+    private static PaymentResult SuccessResult(string invoiceNo, string? customerToken) => new(
+        invoiceNo, 120.00m, "SGD", PaymentOutcome.Succeeded, "0000", "Transaction is successful.",
+        PaymentChannel: "VI", MaskedCardNo: "411111XXXXXX1111", ProviderRef: "tran-ref-1", CustomerToken: customerToken);
+
+    private static PaymentResult UnpaidResult(string invoiceNo, PaymentOutcome outcome, string respCode, string respDesc) => new(
+        invoiceNo, 120.00m, "SGD", outcome, respCode, respDesc,
+        PaymentChannel: null, MaskedCardNo: null, ProviderRef: null, CustomerToken: null);
 }

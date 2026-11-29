@@ -6,6 +6,8 @@ import type { Transaction } from "@/lib/types";
 
 const pollIntervalMs = 3000;
 const maxPolls = 40;
+// Every 5th poll (about every 15 s) asks 2C2P instead of only reading our database.
+const inquiryEveryPolls = 5;
 
 export type TransactionStatusState =
   | { kind: "loading" }
@@ -15,8 +17,9 @@ export type TransactionStatusState =
 
 // Polls while the payment is Pending: the notification can arrive before or after the browser does.
 // Stops after maxPolls (about two minutes); checkAgain starts a new round.
-// The first poll of each round asks the API to run Payment Inquiry: that confirms a saved-card payment
-// when the browser comes back from 3-D Secure. Later polls only read, so 2C2P isn't asked every 3 s.
+// Poll 1, 6, 11, ... of each round asks the API to run Payment Inquiry: that confirms a saved-card payment
+// when the browser comes back from 3-D Secure, and settles a hosted-page payment whose notification never
+// comes (2C2P sends none when the customer cancels). The other polls only read, so 2C2P isn't asked every 3 s.
 export function useTransactionStatus(invoiceNo: string) {
   const [state, setState] = useState<TransactionStatusState>({ kind: "loading" });
   const [round, setRound] = useState(0);
@@ -35,7 +38,8 @@ export function useTransactionStatus(invoiceNo: string) {
       const isLastPoll = polls >= maxPolls;
 
       try {
-        const fetchStatus = polls === 1 ? inquireTransaction : getTransaction;
+        const shouldInquire = (polls - 1) % inquiryEveryPolls === 0;
+        const fetchStatus = shouldInquire ? inquireTransaction : getTransaction;
         const transaction = await fetchStatus(invoiceNo, controller.signal);
         const isPending = transaction.status === "Pending";
         setState({ kind: "loaded", transaction, stillPendingAfterMaxPolls: isPending && isLastPoll });
