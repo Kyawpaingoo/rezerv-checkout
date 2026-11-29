@@ -1,0 +1,250 @@
+using Application.Checkout;
+using Application.Payments;
+using Domain.Entities;
+using Domain.Enums;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Tests.Checkout;
+
+// CheckoutService against in-memory fakes: no Docker needed. Each test starts from a fresh service.
+public class CheckoutServiceTests
+{
+    private const int CustomerId = 1;
+    private const int OtherCustomerId = 2;
+    private const int UnknownId = 99;
+    private const int OneTimeProductId = 1;
+    private const int RecurringProductId = 3;
+    private const int SavedCardId = 10;
+    private const int OtherCustomersCardId = 20;
+    private const string SavedCardToken = "saved-card-token";
+    private const string Currency = "SGD";
+    private const decimal OneTimePrice = 25.00m;
+
+    private readonly InMemoryTransactionRepository transactions = new();
+    private readonly FakeDistributedLock distributedLock = new();
+    private readonly FakePaymentGateway paymentGateway = new();
+    private readonly CheckoutService service;
+
+    public CheckoutServiceTests()
+    {
+        var customers = new InMemoryCustomerRepository(
+            new Customer { Id = CustomerId, FirstName = "Aisha", LastName = "Tan", Email = "aisha@example.test" },
+            new Customer { Id = OtherCustomerId, FirstName = "Wei Jie", LastName = "Lim", Email = "weijie@example.test" });
+
+        var products = new InMemoryProductRepository(
+            new Product
+            {
+                Id = OneTimeProductId, Name = "Drop-in Class", Description = "One class.",
+                Price = OneTimePrice, Currency = Currency, PaymentType = PaymentType.OneTime,
+            },
+            new Product
+            {
+                Id = RecurringProductId, Name = "Monthly Membership", Description = "Unlimited classes.",
+                Price = 120.00m, Currency = Currency, PaymentType = PaymentType.Recurring,
+            });
+
+        var cards = new InMemoryCustomerCardRepository(
+            new CustomerCard
+            {
+                Id = SavedCardId, CustomerId = CustomerId, CustomerToken = SavedCardToken,
+                MaskedCardNo = "411111XXXXXX1111", CreatedAt = DateTime.UtcNow,
+            },
+            new CustomerCard
+            {
+                Id = OtherCustomersCardId, CustomerId = OtherCustomerId, CustomerToken = "other-token",
+                MaskedCardNo = "520000XXXXXX0007", CreatedAt = DateTime.UtcNow,
+            });
+
+        service = new CheckoutService(
+            customers, products, cards, transactions, distributedLock, paymentGateway,
+            new InvoiceNumberGenerator(TimeProvider.System), TimeProvider.System,
+            NullLogger<CheckoutService>.Instance);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_OneTimeProduct_SavesPendingTransactionAndReturnsHostedPageUrl()
+    {
+        var response = await CheckoutAsync(OneTimeProductId);
+
+        Assert.Equal(TransactionStatus.Pending, response.Status);
+        Assert.Equal(FakePaymentGateway.RedirectUrlFor(response.InvoiceNo), response.RedirectUrl);
+
+        var saved = Assert.Single(transactions.All);
+        Assert.Equal(response.InvoiceNo, saved.InvoiceNo);
+        Assert.Equal(TransactionStatus.Pending, saved.Status);
+        Assert.Equal(OneTimePrice, saved.Amount);
+        Assert.Equal(Currency, saved.Currency);
+        Assert.Equal(FakePaymentGateway.Name, saved.PaymentProvider);
+        Assert.Equal(FakePaymentGateway.PaymentToken, saved.PaymentToken);
+        Assert.Equal(response.RedirectUrl, saved.RedirectUrl);
+
+        var sent = paymentGateway.LastRequest!;
+        Assert.Equal(PaymentSessionMode.AnyMethod, sent.Mode);
+        Assert.Equal(OneTimePrice, sent.Amount);
+        Assert.Equal(response.InvoiceNo, sent.InvoiceNo);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_RecurringProduct_AsksForCardWithSaveOption()
+    {
+        await CheckoutAsync(RecurringProductId);
+
+        Assert.Equal(PaymentSessionMode.CardWithSaveOption, paymentGateway.LastRequest!.Mode);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCard_SendsTheCustomerTokenAndLinksTheCard()
+    {
+        await CheckoutAsync(RecurringProductId, SavedCardId);
+
+        Assert.Equal(PaymentSessionMode.SavedCard, paymentGateway.LastRequest!.Mode);
+        Assert.Equal(SavedCardToken, paymentGateway.LastRequest.SavedCardToken);
+        Assert.Equal(SavedCardId, Assert.Single(transactions.All).CustomerCardId);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SameKeyTwice_ReturnsOriginalResponseWithoutCallingTheGatewayAgain()
+    {
+        var key = NewKey();
+
+        var first = await CheckoutAsync(OneTimeProductId, idempotencyKey: key);
+        var second = await CheckoutAsync(OneTimeProductId, idempotencyKey: key);
+
+        Assert.Equal(first, second);
+        Assert.Equal(1, paymentGateway.CallCount);
+        Assert.Single(transactions.All);
+    }
+
+    [Theory]
+    [InlineData(UnknownId, OneTimeProductId, null)]
+    [InlineData(CustomerId, UnknownId, null)]
+    [InlineData(CustomerId, OneTimeProductId, UnknownId)]
+    [InlineData(CustomerId, OneTimeProductId, OtherCustomersCardId)]
+    public async Task CheckoutAsync_InvalidReference_ThrowsValidationAndCreatesNothing(
+        int customerId, int productId, int? cardId)
+    {
+        var request = new CheckoutRequest(customerId, productId, cardId);
+
+        await Assert.ThrowsAsync<CheckoutValidationException>(
+            () => service.CheckoutAsync(request, NewKey(), CancellationToken.None));
+
+        Assert.Empty(transactions.All);
+        Assert.Equal(0, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_KeyIsNotAUuid_ThrowsValidationException()
+    {
+        var request = new CheckoutRequest(CustomerId, OneTimeProductId, null);
+
+        // CheckoutValidationException is what ApplicationExceptionHandler turns into a 400.
+        await Assert.ThrowsAsync<CheckoutValidationException>(
+            () => service.CheckoutAsync(request, "not-a-uuid", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_LocksOnTheIdempotencyKey()
+    {
+        var key = NewKey();
+
+        await CheckoutAsync(OneTimeProductId, idempotencyKey: key);
+
+        // One lock per purchase attempt: a lock per customer would also block their other checkouts.
+        Assert.Contains(key, Assert.Single(distributedLock.AcquiredKeys));
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_LockHeldByAnotherRequest_ThrowsInProgressWithoutCallingTheGateway()
+    {
+        distributedLock.IsHeldByAnotherRequest = true;
+
+        await Assert.ThrowsAsync<CheckoutInProgressException>(() => CheckoutAsync(OneTimeProductId));
+
+        Assert.Empty(transactions.All);
+        Assert.Equal(0, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_FirstRequestStillWaitingOnTheGateway_ThrowsInProgress()
+    {
+        var key = NewKey();
+        transactions.Seed(ExistingTransaction(key, TransactionStatus.Pending, redirectUrl: null));
+
+        await Assert.ThrowsAsync<CheckoutInProgressException>(
+            () => CheckoutAsync(OneTimeProductId, idempotencyKey: key));
+
+        Assert.Equal(0, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_KeyOfAFailedTransaction_ReplaysTheFailureWithoutCallingTheGateway()
+    {
+        var key = NewKey();
+        var failed = ExistingTransaction(key, TransactionStatus.Failed, redirectUrl: null);
+        transactions.Seed(failed);
+
+        var response = await CheckoutAsync(OneTimeProductId, idempotencyKey: key);
+
+        Assert.Equal(new CheckoutResponse(failed.InvoiceNo, TransactionStatus.Failed, null), response);
+        Assert.Equal(0, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_GatewayDeclines_MarksFailedWithTheProviderReason()
+    {
+        paymentGateway.ResultToReturn = new PaymentSessionResult(
+            IsSuccess: false, PaymentToken: null, RedirectUrl: null, "9015", "Invalid currency");
+
+        var response = await CheckoutAsync(OneTimeProductId);
+
+        Assert.Equal(TransactionStatus.Failed, response.Status);
+        Assert.Null(response.RedirectUrl);
+
+        var saved = Assert.Single(transactions.All);
+        Assert.Equal(TransactionStatus.Failed, saved.Status);
+        Assert.Equal("9015", saved.RespCode);
+        Assert.Equal("Invalid currency", saved.RespDesc);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_GatewayUnreachable_MarksFailedAndRethrows()
+    {
+        paymentGateway.ExceptionToThrow = new PaymentGatewayException("2C2P request timed out.");
+
+        await Assert.ThrowsAsync<PaymentGatewayException>(() => CheckoutAsync(OneTimeProductId));
+
+        // Failed, not left Pending: a retry with the same key then gets a final answer instead of 409.
+        Assert.Equal(TransactionStatus.Failed, Assert.Single(transactions.All).Status);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_GatewaySuccessWithoutRedirectUrl_MarksFailedAndThrows()
+    {
+        paymentGateway.ResultToReturn = new PaymentSessionResult(
+            IsSuccess: true, FakePaymentGateway.PaymentToken, RedirectUrl: null, "0000", "Success");
+
+        await Assert.ThrowsAsync<PaymentGatewayException>(() => CheckoutAsync(OneTimeProductId));
+
+        Assert.Equal(TransactionStatus.Failed, Assert.Single(transactions.All).Status);
+    }
+
+    private Task<CheckoutResponse> CheckoutAsync(int productId, int? cardId = null, string? idempotencyKey = null) =>
+        service.CheckoutAsync(
+            new CheckoutRequest(CustomerId, productId, cardId), idempotencyKey ?? NewKey(), CancellationToken.None);
+
+    private static string NewKey() => Guid.NewGuid().ToString();
+
+    private static Transaction ExistingTransaction(string idempotencyKey, TransactionStatus status, string? redirectUrl) => new()
+    {
+        CustomerId = CustomerId,
+        ProductId = OneTimeProductId,
+        InvoiceNo = $"INV-{Guid.NewGuid():N}",
+        IdempotencyKey = idempotencyKey,
+        Amount = OneTimePrice,
+        Currency = Currency,
+        Status = status,
+        PaymentProvider = FakePaymentGateway.Name,
+        RedirectUrl = redirectUrl,
+        CreatedAt = DateTime.UtcNow,
+    };
+}

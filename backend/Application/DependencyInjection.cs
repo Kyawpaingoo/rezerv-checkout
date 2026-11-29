@@ -14,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<CustomerService>();
         services.AddScoped<ProductService>();
         services.AddScoped<CustomerCardService>();
+        services.AddScoped<CheckoutService>();
 
         // TryAdd: a test host can register its own fixed clock first.
         services.TryAddSingleton(TimeProvider.System);

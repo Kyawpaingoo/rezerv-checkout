@@ -27,6 +27,8 @@ services:
 
   api:
     build: ./backend
+    # Rebuild on every `up` so code changes are picked up (layer cache keeps unchanged builds fast).
+    pull_policy: build
     depends_on:
       mysql:
         condition: service_healthy
@@ -55,6 +57,10 @@ services:
       args:
         # Called from the browser, so it is the host URL, not the compose service name.
         NEXT_PUBLIC_API_BASE_URL: http://localhost:5218
+    pull_policy: build
+    environment:
+      # Server Components fetch from inside this container, where localhost is the container itself.
+      API_BASE_URL: http://api:8080
     depends_on:
       api:
         condition: service_healthy

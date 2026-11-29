@@ -1,0 +1,134 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Application.Checkout;
+using Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+
+namespace Tests.Checkout;
+
+// POST /api/checkout through the real pipeline: controller, CheckoutService, MySQL and Redis.
+// Only 2C2P is faked. Needs Docker. Every test uses a new Idempotency-Key, so tests sharing the
+// containers don't affect each other.
+public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
+{
+    private const string CheckoutPath = "/api/checkout";
+    private const string IdempotencyKeyHeader = "Idempotency-Key";
+    private const int ParallelRequests = 10;
+
+    // Seed data (see CustomerConfiguration / ProductConfiguration).
+    private const int SeededCustomerId = 1;
+    private const int SeededOneTimeProductId = 1;
+
+    // Long enough that all parallel requests arrive while the first one is still "inside 2C2P".
+    private static readonly TimeSpan GatewayDelay = TimeSpan.FromMilliseconds(500);
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    [Fact]
+    public async Task ParallelRequestsWithOneKey_CreateOneTransactionAndCallTheGatewayOnce()
+    {
+        var gateway = new FakePaymentGateway { Delay = GatewayDelay };
+        await using var api = fixture.CreateApi(gateway);
+        using var client = api.CreateClient();
+        var key = NewKey();
+
+        var responses = await SendInParallelAsync(client, key);
+
+        await AssertExactlyOnePaymentAsync(gateway, key, responses);
+
+        // After the first request has finished, the same key replays the original response.
+        using var replay = await PostCheckoutAsync(client, key);
+        var replayed = await ReadCheckoutAsync(replay);
+        var original = await GetTransactionAsync(key);
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(original.InvoiceNo, replayed.InvoiceNo);
+        Assert.Equal(original.RedirectUrl, replayed.RedirectUrl);
+        Assert.Equal(1, gateway.CallCount);
+    }
+
+    [Fact]
+    public async Task ParallelRequestsWithOneKey_WithoutTheRedisLock_UniqueIndexStillAllowsOnePayment()
+    {
+        // Grants every lock, like RedisDistributedLock does when Redis is down.
+        var noLock = new FakeDistributedLock();
+        var gateway = new FakePaymentGateway { Delay = GatewayDelay };
+        await using var api = fixture.CreateApi(gateway, noLock);
+        using var client = api.CreateClient();
+        var key = NewKey();
+
+        var responses = await SendInParallelAsync(client, key);
+
+        await AssertExactlyOnePaymentAsync(gateway, key, responses);
+    }
+
+    [Fact]
+    public async Task MissingIdempotencyKey_Returns400WithoutCallingTheGateway()
+    {
+        var gateway = new FakePaymentGateway();
+        await using var api = fixture.CreateApi(gateway);
+        using var client = api.CreateClient();
+
+        using var response = await client.PostAsJsonAsync(CheckoutPath, NewCheckoutRequest());
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, gateway.CallCount);
+    }
+
+    private async Task AssertExactlyOnePaymentAsync(
+        FakePaymentGateway gateway, string key, IReadOnlyList<HttpResponseMessage> responses)
+    {
+        Assert.Equal(1, gateway.CallCount);
+
+        await using var db = fixture.CreateDbContext();
+        Assert.Equal(1, await db.Transactions.CountAsync(t => t.IdempotencyKey == key));
+
+        // Each duplicate either waited for the original result (200) or was told to retry (409).
+        Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
+
+        var successes = responses.Where(r => r.StatusCode == HttpStatusCode.OK).ToList();
+        Assert.NotEmpty(successes);
+
+        var original = await GetTransactionAsync(key);
+        foreach (var success in successes)
+        {
+            var body = await ReadCheckoutAsync(success);
+            Assert.Equal(original.InvoiceNo, body.InvoiceNo);
+            Assert.Equal(TransactionStatus.Pending, body.Status);
+            Assert.Equal(FakePaymentGateway.RedirectUrlFor(original.InvoiceNo), body.RedirectUrl);
+        }
+    }
+
+    private static async Task<IReadOnlyList<HttpResponseMessage>> SendInParallelAsync(HttpClient client, string key)
+    {
+        var requests = Enumerable.Range(0, ParallelRequests).Select(_ => PostCheckoutAsync(client, key));
+        return await Task.WhenAll(requests);
+    }
+
+    private static Task<HttpResponseMessage> PostCheckoutAsync(HttpClient client, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, CheckoutPath)
+        {
+            Content = JsonContent.Create(NewCheckoutRequest()),
+        };
+        request.Headers.Add(IdempotencyKeyHeader, key);
+        return client.SendAsync(request);
+    }
+
+    private async Task<Domain.Entities.Transaction> GetTransactionAsync(string key)
+    {
+        await using var db = fixture.CreateDbContext();
+        return await db.Transactions.AsNoTracking().SingleAsync(t => t.IdempotencyKey == key);
+    }
+
+    private static async Task<CheckoutResponse> ReadCheckoutAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<CheckoutResponse>(JsonOptions))!;
+
+    private static CheckoutRequest NewCheckoutRequest() => new(SeededCustomerId, SeededOneTimeProductId, null);
+
+    private static string NewKey() => Guid.NewGuid().ToString();
+}
