@@ -7,7 +7,7 @@ public class Transaction
     public long Id { get; set; }
     public int CustomerId { get; set; }
     public int ProductId { get; set; }
-    public int? CustomerCardId { get; set; }      // set only for saved-card payments
+    public int? CustomerCardId { get; set; }      // card charged (saved-card payment) or card this payment saved
 
     public string InvoiceNo { get; set; }
     public string IdempotencyKey { get; set; }

@@ -5,6 +5,7 @@ import type {
   CustomerCard,
   ProblemDetails,
   Product,
+  Transaction,
 } from "./types";
 
 const browserApiUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5218";
@@ -46,6 +47,24 @@ export function getProducts(): Promise<Product[]> {
 
 export function getCustomerCards(customerId: number, signal?: AbortSignal): Promise<CustomerCard[]> {
   return request(`${browserApiUrl}/api/customers/${customerId}/cards`, { signal });
+}
+
+// no-store: the result page polls this while the payment is Pending, so it must never read a cached status.
+export function getTransaction(invoiceNo: string, signal?: AbortSignal): Promise<Transaction> {
+  return request(`${browserApiUrl}/api/transactions/${encodeURIComponent(invoiceNo)}`, {
+    signal,
+    cache: "no-store",
+  });
+}
+
+// Asks 2C2P Payment Inquiry for a Pending saved-card payment (e.g. after 3-D Secure) and returns the
+// fresh status. The API returns other transactions unchanged, so it is safe to call for any invoice.
+export function inquireTransaction(invoiceNo: string, signal?: AbortSignal): Promise<Transaction> {
+  return request(`${browserApiUrl}/api/transactions/${encodeURIComponent(invoiceNo)}/inquiry`, {
+    method: "POST",
+    signal,
+    cache: "no-store",
+  });
 }
 
 export function createCheckout(body: CheckoutRequest, idempotencyKey: string): Promise<CheckoutResponse> {

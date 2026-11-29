@@ -51,6 +51,19 @@ public class ApplicationExceptionHandlerTests
     }
 
     [Fact]
+    public async Task PaymentNotificationException_Returns400WithoutTheInternalMessage()
+    {
+        var (handled, context) = await HandleAsync(new PaymentNotificationException("JWT signature invalid"));
+
+        Assert.True(handled);
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+
+        var body = await ReadBodyAsync(context);
+        Assert.Equal("Invalid notification", body.GetProperty("title").GetString());
+        Assert.DoesNotContain("JWT signature invalid", body.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task OtherException_IsLeftToTheDefault500Handler()
     {
         var (handled, context) = await HandleAsync(new InvalidOperationException("bug"));

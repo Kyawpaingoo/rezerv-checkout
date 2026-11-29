@@ -75,7 +75,7 @@ export function CheckoutForm({
       );
       setStatus("redirecting");
       window.location.assign(
-        response.redirectUrl ?? `/payment/return?invoiceNo=${encodeURIComponent(response.invoiceNo)}`,
+        response.redirectUrl ?? `/payment/result?invoiceNo=${encodeURIComponent(response.invoiceNo)}`,
       );
     } catch (checkoutError) {
       setStatus("idle");

@@ -1,3 +1,5 @@
+using Application.Abstractions;
+using Application.Payments;
 using Domain.Entities;
 using Domain.Enums;
 using Infra.Persistence.Repositories;
@@ -17,7 +19,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
     {
         var transaction = NewPendingTransaction();
 
-        Assert.True(await AddAsync(transaction));
+        Assert.Equal(TransactionInsertResult.Inserted, await AddAsync(transaction));
 
         var saved = await GetByIdempotencyKeyAsync(transaction.IdempotencyKey);
         Assert.NotNull(saved);
@@ -27,13 +29,13 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
     }
 
     [Fact]
-    public async Task TryAddAsync_SameIdempotencyKey_ReturnsFalseAndKeepsTheOriginal()
+    public async Task TryAddAsync_SameIdempotencyKey_ReportsTheDuplicateAndKeepsTheOriginal()
     {
         var original = NewPendingTransaction();
         var duplicate = NewPendingTransaction(idempotencyKey: original.IdempotencyKey);
         await AddAsync(original);
 
-        Assert.False(await AddAsync(duplicate));
+        Assert.Equal(TransactionInsertResult.DuplicateIdempotencyKey, await AddAsync(duplicate));
 
         var saved = await GetByIdempotencyKeyAsync(original.IdempotencyKey);
         Assert.Equal(original.InvoiceNo, saved!.InvoiceNo);
@@ -47,7 +49,8 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         await AddAsync(original);
 
         await using var db = mySql.CreateDbContext();
-        Assert.False(await new TransactionRepository(db).TryAddAsync(duplicate, CancellationToken.None));
+        Assert.Equal(TransactionInsertResult.DuplicateIdempotencyKey,
+            await new TransactionRepository(db).TryAddAsync(duplicate, CancellationToken.None));
 
         // Would throw a duplicate-key error again if the rejected row were still tracked.
         await db.SaveChangesAsync();
@@ -61,7 +64,8 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         await AddAsync(original);
 
         // A different checkout that drew the same invoiceNo must not be answered with someone else's payment.
-        await Assert.ThrowsAsync<DbUpdateException>(() => AddAsync(collision));
+        Assert.Equal(TransactionInsertResult.DuplicateInvoiceNo, await AddAsync(collision));
+        Assert.Null(await GetByIdempotencyKeyAsync(collision.IdempotencyKey));
     }
 
     [Fact]
@@ -97,6 +101,32 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
     }
 
     [Fact]
+    public async Task LinkCardIfUnsetAsync_NoCardYet_LinksTheCard()
+    {
+        var transaction = NewPendingTransaction();
+        await AddAsync(transaction);
+        var cardId = await AddCardAsync();
+
+        Assert.True(await LinkCardAsync(transaction.Id, cardId));
+
+        Assert.Equal(cardId, (await GetByIdempotencyKeyAsync(transaction.IdempotencyKey))!.CustomerCardId);
+    }
+
+    [Fact]
+    public async Task LinkCardIfUnsetAsync_CardAlreadyLinked_LeavesIt()
+    {
+        var chargedCardId = await AddCardAsync();
+        var otherCardId = await AddCardAsync();
+        var transaction = NewPendingTransaction();
+        transaction.CustomerCardId = chargedCardId;
+        await AddAsync(transaction);
+
+        Assert.False(await LinkCardAsync(transaction.Id, otherCardId));
+
+        Assert.Equal(chargedCardId, (await GetByIdempotencyKeyAsync(transaction.IdempotencyKey))!.CustomerCardId);
+    }
+
+    [Fact]
     public async Task MarkFailedIfPendingAsync_PendingTransaction_MarksItFailed()
     {
         var transaction = NewPendingTransaction();
@@ -125,6 +155,63 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal("0000", saved.RespCode);
     }
 
+    [Fact]
+    public async Task MarkSucceedIfPendingAsync_PendingTransaction_SavesTheProviderDetails()
+    {
+        var transaction = NewPendingTransaction();
+        await AddAsync(transaction);
+        var paidAt = new DateTime(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
+
+        Assert.True(await MarkSucceededAsync(transaction, paidAt));
+
+        var saved = await GetByIdempotencyKeyAsync(transaction.IdempotencyKey);
+        Assert.Equal(TransactionStatus.Succeeded, saved!.Status);
+        Assert.Equal("CC", saved.PaymentChannel);
+        Assert.Equal("411111XXXXXX1111", saved.MaskedCardNo);
+        Assert.Equal("tran-ref-1", saved.ProviderRef);
+        Assert.Equal("0000", saved.RespCode);
+        Assert.Equal(paidAt, saved.PaidAt);
+    }
+
+    [Fact]
+    public async Task MarkSucceedIfPendingAsync_SavesValuesAsLongAs2C2PAllows()
+    {
+        // 2C2P allows tranRef and respDesc up to 255 characters and channelCode up to 30.
+        var transaction = NewPendingTransaction();
+        await AddAsync(transaction);
+        var result = new PaymentResult(
+            transaction.InvoiceNo, transaction.Amount, transaction.Currency, PaymentOutcome.Succeeded, "0000",
+            RespDesc: new string('d', 255), PaymentChannel: new string('c', 30), "411111XXXXXX1111",
+            ProviderRef: new string('r', 255), CustomerToken: null);
+
+        await using (var db = mySql.CreateDbContext())
+        {
+            Assert.True(await new TransactionRepository(db).MarkSucceedIfPendingAsync(
+                transaction.Id, result, DateTime.UtcNow, CancellationToken.None));
+        }
+
+        var saved = await GetByIdempotencyKeyAsync(transaction.IdempotencyKey);
+        Assert.Equal(result.RespDesc, saved!.RespDesc);
+        Assert.Equal(result.PaymentChannel, saved.PaymentChannel);
+        Assert.Equal(result.ProviderRef, saved.ProviderRef);
+    }
+
+    [Fact]
+    public async Task MarkSucceedIfPendingAsync_FailedTransaction_LeavesItUnchanged()
+    {
+        var transaction = NewPendingTransaction();
+        transaction.Status = TransactionStatus.Failed;
+        transaction.RespCode = "4005";
+        await AddAsync(transaction);
+
+        Assert.False(await MarkSucceededAsync(transaction, DateTime.UtcNow));
+
+        var saved = await GetByIdempotencyKeyAsync(transaction.IdempotencyKey);
+        Assert.Equal(TransactionStatus.Failed, saved!.Status);
+        Assert.Equal("4005", saved.RespCode);
+        Assert.Null(saved.PaidAt);
+    }
+
     private static Transaction NewPendingTransaction(string? idempotencyKey = null, string? invoiceNo = null)
     {
         var unique = Guid.NewGuid().ToString("N");
@@ -143,16 +230,47 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         };
     }
 
-    private async Task<bool> AddAsync(Transaction transaction)
+    private async Task<TransactionInsertResult> AddAsync(Transaction transaction)
     {
         await using var db = mySql.CreateDbContext();
         return await new TransactionRepository(db).TryAddAsync(transaction, CancellationToken.None);
+    }
+
+    private async Task<int> AddCardAsync()
+    {
+        var card = new CustomerCard
+        {
+            CustomerId = SeededCustomerId,
+            CustomerToken = Guid.NewGuid().ToString("N"),
+            MaskedCardNo = "411111XXXXXX1111",
+            CreatedAt = DateTime.UtcNow,
+        };
+
+        await using var db = mySql.CreateDbContext();
+        await new CustomerCardRepository(db).AddAsync(card, CancellationToken.None);
+        return card.Id;
+    }
+
+    private async Task<bool> LinkCardAsync(long transactionId, int cardId)
+    {
+        await using var db = mySql.CreateDbContext();
+        return await new TransactionRepository(db).LinkCardIfUnsetAsync(transactionId, cardId, CancellationToken.None);
     }
 
     private async Task<Transaction?> GetByIdempotencyKeyAsync(string idempotencyKey)
     {
         await using var db = mySql.CreateDbContext();
         return await new TransactionRepository(db).GetByIdempotencyKeyAsync(idempotencyKey, CancellationToken.None);
+    }
+
+    private async Task<bool> MarkSucceededAsync(Transaction transaction, DateTime paidAt)
+    {
+        var result = new PaymentResult(
+            transaction.InvoiceNo, transaction.Amount, transaction.Currency, PaymentOutcome.Succeeded, "0000",
+            "Transaction is successful.", "CC", "411111XXXXXX1111", "tran-ref-1", CustomerToken: null);
+
+        await using var db = mySql.CreateDbContext();
+        return await new TransactionRepository(db).MarkSucceedIfPendingAsync(transaction.Id, result, paidAt, CancellationToken.None);
     }
 
     private async Task<bool> MarkFailedAsync(long id, string respCode, string respDesc)

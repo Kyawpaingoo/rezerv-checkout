@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Application.Abstractions;
+using Application.Payments;
 using Domain.Entities;
 using Domain.Enums;
 
@@ -27,8 +28,31 @@ internal sealed class InMemoryProductRepository(params Product[] products) : IPr
         Task.FromResult(products.SingleOrDefault(p => p.Id == id));
 }
 
-internal sealed class InMemoryCustomerCardRepository(params CustomerCard[] cards) : ICustomerCardRepository
+internal sealed class InMemoryCustomerCardRepository(params CustomerCard[] initialCards) : ICustomerCardRepository
 {
+    private readonly List<CustomerCard> cards = [.. initialCards];
+
+    public IReadOnlyList<CustomerCard> All => cards;
+
+    // Mirrors the unique (customer_id, customer_token) index.
+    public Task<bool> AddAsync(CustomerCard card, CancellationToken ct)
+    {
+        if (cards.Any(c => c.CustomerId == card.CustomerId && c.CustomerToken == card.CustomerToken))
+        {
+            return Task.FromResult(false);
+        }
+
+        card.Id = cards.Count + 1;
+        cards.Add(card);
+        return Task.FromResult(true);
+    }
+
+    public Task<int?> GetIdByTokenAsync(int customerId, string customerToken, CancellationToken ct) =>
+        Task.FromResult(cards
+            .Where(c => c.CustomerId == customerId && c.CustomerToken == customerToken)
+            .Select(c => (int?)c.Id)
+            .SingleOrDefault());
+
     public Task<IReadOnlyList<CustomerCard>> GetByCustomerIdAsync(int customerId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CustomerCard>>(cards.Where(c => c.CustomerId == customerId).ToList());
 
@@ -50,15 +74,28 @@ internal sealed class InMemoryTransactionRepository : ITransactionRepository
         transactions.Add(transaction);
     }
 
-    public Task<bool> TryAddAsync(Transaction transaction, CancellationToken cancellationToken)
+    // How many inserts in a row should fail as if their invoiceNo were already taken.
+    public int InvoiceNoCollisionsToSimulate { get; set; }
+
+    public List<string> RejectedInvoiceNos { get; } = [];
+
+    // Mirrors the unique indexes on idempotency_key and invoice_no.
+    public Task<TransactionInsertResult> TryAddAsync(Transaction transaction, CancellationToken cancellationToken)
     {
         if (transactions.Any(t => t.IdempotencyKey == transaction.IdempotencyKey))
         {
-            return Task.FromResult(false);
+            return Task.FromResult(TransactionInsertResult.DuplicateIdempotencyKey);
+        }
+
+        if (InvoiceNoCollisionsToSimulate > 0 || transactions.Any(t => t.InvoiceNo == transaction.InvoiceNo))
+        {
+            InvoiceNoCollisionsToSimulate--;
+            RejectedInvoiceNos.Add(transaction.InvoiceNo);
+            return Task.FromResult(TransactionInsertResult.DuplicateInvoiceNo);
         }
 
         Seed(transaction);
-        return Task.FromResult(true);
+        return Task.FromResult(TransactionInsertResult.Inserted);
     }
 
     public Task<Transaction?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken) =>
@@ -67,12 +104,42 @@ internal sealed class InMemoryTransactionRepository : ITransactionRepository
     public Task<Transaction?> GetByInvoiceNoAsync(string invoiceNo, CancellationToken cancellationToken) =>
         Task.FromResult(transactions.SingleOrDefault(t => t.InvoiceNo == invoiceNo));
 
-    public Task SetPaymentSessionAsync(long id, string paymentToken, string redirectUrl, CancellationToken cancellationToken)
+    public Task SetPaymentSessionAsync(long id, string paymentToken, string? redirectUrl, CancellationToken cancellationToken)
     {
         var transaction = transactions.Single(t => t.Id == id);
         transaction.PaymentToken = paymentToken;
         transaction.RedirectUrl = redirectUrl;
         return Task.CompletedTask;
+    }
+
+    public Task<bool> LinkCardIfUnsetAsync(long id, int customerCardId, CancellationToken ct)
+    {
+        var transaction = transactions.Single(t => t.Id == id);
+        if (transaction.CustomerCardId is not null)
+        {
+            return Task.FromResult(false);
+        }
+
+        transaction.CustomerCardId = customerCardId;
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> MarkSucceedIfPendingAsync(long id, PaymentResult result, DateTime paidAt, CancellationToken ct)
+    {
+        var transaction = transactions.Single(t => t.Id == id);
+        if (transaction.Status != TransactionStatus.Pending)
+        {
+            return Task.FromResult(false);
+        }
+
+        transaction.Status = TransactionStatus.Succeeded;
+        transaction.PaymentChannel = result.PaymentChannel;
+        transaction.MaskedCardNo = result.MaskedCardNo;
+        transaction.ProviderRef = result.ProviderRef;
+        transaction.RespCode = result.RespCode;
+        transaction.RespDesc = result.RespDesc;
+        transaction.PaidAt = paidAt;
+        return Task.FromResult(true);
     }
 
     public Task<bool> MarkFailedIfPendingAsync(long id, string respCode, string respDesc, CancellationToken cancellationToken)
@@ -87,6 +154,24 @@ internal sealed class InMemoryTransactionRepository : ITransactionRepository
         transaction.RespCode = respCode;
         transaction.RespDesc = respDesc;
         return Task.FromResult(true);
+    }
+}
+
+// Records removed keys so tests can check the saved-cards cache is invalidated.
+internal sealed class FakeCacheService : ICacheService
+{
+    public List<string> RemovedKeys { get; } = [];
+
+    public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken) where T : class =>
+        Task.FromResult<T?>(null);
+
+    public Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken cancellationToken) where T : class =>
+        Task.CompletedTask;
+
+    public Task RemoveAsync(string key, CancellationToken ct)
+    {
+        RemovedKeys.Add(key);
+        return Task.CompletedTask;
     }
 }
 

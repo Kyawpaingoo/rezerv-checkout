@@ -251,8 +251,8 @@ namespace Infra.Persistence.Migrations
                         .HasColumnName("paid_at");
 
                     b.Property<string>("PaymentChannel")
-                        .HasMaxLength(20)
-                        .HasColumnType("varchar(20)")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
                         .HasColumnName("payment_channel");
 
                     b.Property<string>("PaymentProvider")
@@ -271,8 +271,8 @@ namespace Infra.Persistence.Migrations
                         .HasColumnName("product_id");
 
                     b.Property<string>("ProviderRef")
-                        .HasMaxLength(50)
-                        .HasColumnType("varchar(50)")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
                         .HasColumnName("provider_ref");
 
                     b.Property<string>("RedirectUrl")
@@ -286,8 +286,8 @@ namespace Infra.Persistence.Migrations
                         .HasColumnName("resp_code");
 
                     b.Property<string>("RespDesc")
-                        .HasMaxLength(100)
-                        .HasColumnType("varchar(100)")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
                         .HasColumnName("resp_desc");
 
                     b.Property<string>("Status")

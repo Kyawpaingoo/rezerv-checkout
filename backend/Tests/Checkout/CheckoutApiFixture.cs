@@ -1,4 +1,5 @@
 using Application.Abstractions;
+using Infra.Payments.TwoC2P;
 using Infra.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -6,13 +7,14 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Testcontainers.MySql;
 using Testcontainers.Redis;
 
 namespace Tests.Checkout;
 
 // Real MySQL 8 and Redis containers, started once for the test class. Each test builds its own API
-// host with its own fake 2C2P, so call counts never leak between tests.
+// host, usually with its own fake 2C2P, so call counts never leak between tests.
 public sealed class CheckoutApiFixture : IAsyncLifetime
 {
     // Fake values that only pass the startup validation of TwoC2POptions; 2C2P itself is replaced.
@@ -26,7 +28,13 @@ public sealed class CheckoutApiFixture : IAsyncLifetime
     private readonly MySqlContainer mySql = new MySqlBuilder("mysql:8.0").Build();
     private readonly RedisContainer redis = new RedisBuilder("redis:7.4").Build();
 
-    public WebApplicationFactory<Program> CreateApi(IPaymentGateway paymentGateway, IDistributedLock? distributedLock = null)
+    // Signs a payload the way 2C2P does, with the same fake secret the API host is given.
+    private readonly TwoC2PJwt jwt = new(Options.Create(new TwoC2POptions { SecretKey = TestSecretKey }));
+
+    public string SignAs2C2P(object payload) => jwt.Sign(payload);
+
+    // paymentGateway null keeps the real 2C2P gateway, so its signature checks run (notification tests).
+    public WebApplicationFactory<Program> CreateApi(IPaymentGateway? paymentGateway, IDistributedLock? distributedLock = null)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -39,8 +47,11 @@ public sealed class CheckoutApiFixture : IAsyncLifetime
 
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<IPaymentGateway>();
-                services.AddSingleton(paymentGateway);
+                if (paymentGateway is not null)
+                {
+                    services.RemoveAll<IPaymentGateway>();
+                    services.AddSingleton(paymentGateway);
+                }
 
                 if (distributedLock is not null)
                 {

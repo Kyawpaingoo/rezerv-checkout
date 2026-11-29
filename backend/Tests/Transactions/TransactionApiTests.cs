@@ -1,0 +1,185 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Application.Payments;
+using Application.Transactions;
+using Domain.Entities;
+using Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+using Tests.Checkout;
+
+namespace Tests.Transactions;
+
+// GET /api/transactions/{invoiceNo} and POST .../inquiry against real MySQL and Redis. Needs Docker.
+public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
+{
+    private const int SeededCustomerId = 1;
+    private const int SeededRecurringProductId = 3;
+    private const string SeededRecurringProductName = "Monthly Membership";
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    [Fact]
+    public async Task KnownInvoice_ReturnsTheDetailsAndForbidsCaching()
+    {
+        await using var api = fixture.CreateApi(paymentGateway: null);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+
+        using var response = await client.GetAsync($"/api/transactions/{transaction.InvoiceNo}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(transaction.InvoiceNo, body.InvoiceNo);
+        Assert.Equal(TransactionStatus.Pending, body.Status);
+        Assert.Equal(SeededCustomerId, body.CustomerId);
+        Assert.Equal(SeededRecurringProductId, body.ProductId);
+        Assert.Equal(SeededRecurringProductName, body.ProductName);
+        Assert.Equal(120.00m, body.Amount);
+        Assert.Null(body.FailureReason);
+    }
+
+    [Fact]
+    public async Task StatusChange_IsVisibleOnTheNextRead()
+    {
+        await using var api = fixture.CreateApi(paymentGateway: null);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+        await client.GetAsync($"/api/transactions/{transaction.InvoiceNo}");
+
+        // What the notification does, done directly: the next read must not return a stale Pending.
+        await using (var db = fixture.CreateDbContext())
+        {
+            await db.Transactions
+                .Where(t => t.Id == transaction.Id)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.Status, TransactionStatus.Failed)
+                    .SetProperty(t => t.RespDesc, "Insufficient funds"));
+        }
+
+        var body = await client.GetFromJsonAsync<TransactionResponse>($"/api/transactions/{transaction.InvoiceNo}", JsonOptions);
+
+        Assert.Equal(TransactionStatus.Failed, body!.Status);
+        Assert.Equal("Insufficient funds", body.FailureReason);
+    }
+
+    [Fact]
+    public async Task PaidTransaction_NamesThePaymentMethodWithoutStoringIt()
+    {
+        // The real 2C2P gateway, so its channel code table is used.
+        await using var api = fixture.CreateApi(paymentGateway: null);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Succeeded);
+        await using (var db = fixture.CreateDbContext())
+        {
+            await db.Transactions
+                .Where(t => t.Id == transaction.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.PaymentChannel, "MA"));
+        }
+
+        var body = await client.GetFromJsonAsync<TransactionResponse>($"/api/transactions/{transaction.InvoiceNo}", JsonOptions);
+
+        Assert.Equal("MA", body!.PaymentChannel);
+        Assert.Equal("Mastercard", body.PaymentMethod);
+    }
+
+    [Fact]
+    public async Task UnknownInvoice_Returns404()
+    {
+        await using var api = fixture.CreateApi(paymentGateway: null);
+        using var client = api.CreateClient();
+
+        using var response = await client.GetAsync("/api/transactions/INV-DOES-NOT-EXIST");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Inquiry_PendingSavedCardPayment_RecordsTheConfirmedResult()
+    {
+        var paymentGateway = new FakePaymentGateway
+        {
+            InquiryResultFor = invoiceNo => new PaymentResult(
+                invoiceNo, 120.00m, "SGD", PaymentOutcome.Succeeded, "0000", "Transaction is successful.",
+                PaymentChannel: "CC", MaskedCardNo: "411111XXXXXX1111", ProviderRef: "tran-ref-1", CustomerToken: null),
+        };
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending, withSavedCard: true);
+
+        using var response = await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(TransactionStatus.Succeeded, body.Status);
+        Assert.Equal("411111XXXXXX1111", body.MaskedCardNo);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task Inquiry_HostedPagePayment_IsLeftToTheNotification()
+    {
+        var paymentGateway = new FakePaymentGateway();
+        await using var api = fixture.CreateApi(paymentGateway);
+        using var client = api.CreateClient();
+        var transaction = await SeedTransactionAsync(TransactionStatus.Pending);
+
+        using var response = await client.PostAsync($"/api/transactions/{transaction.InvoiceNo}/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = (await response.Content.ReadFromJsonAsync<TransactionResponse>(JsonOptions))!;
+        Assert.Equal(TransactionStatus.Pending, body.Status);
+        Assert.Equal(0, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task Inquiry_UnknownInvoice_Returns404()
+    {
+        await using var api = fixture.CreateApi(new FakePaymentGateway());
+        using var client = api.CreateClient();
+
+        using var response = await client.PostAsync("/api/transactions/INV-DOES-NOT-EXIST/inquiry", content: null);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // Call after the API host has started: it creates the schema on startup.
+    private async Task<Transaction> SeedTransactionAsync(TransactionStatus status, bool withSavedCard = false)
+    {
+        var unique = Guid.NewGuid().ToString("N");
+        var transaction = new Transaction
+        {
+            CustomerId = SeededCustomerId,
+            ProductId = SeededRecurringProductId,
+            InvoiceNo = $"INV{unique[..20]}",
+            IdempotencyKey = unique,
+            Amount = 120.00m,
+            Currency = "SGD",
+            Status = status,
+            PaymentProvider = "2C2P",
+            CreatedAt = DateTime.UtcNow,
+        };
+
+        await using var db = fixture.CreateDbContext();
+        if (withSavedCard)
+        {
+            transaction.CustomerCard = new CustomerCard
+            {
+                CustomerId = SeededCustomerId,
+                CustomerToken = $"token-{unique}",
+                MaskedCardNo = "411111XXXXXX1111",
+                CreatedAt = DateTime.UtcNow,
+            };
+        }
+
+        db.Transactions.Add(transaction);
+        await db.SaveChangesAsync();
+        return transaction;
+    }
+}

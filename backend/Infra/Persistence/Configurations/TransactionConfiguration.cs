@@ -24,11 +24,11 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
             .HasColumnType("enum('Pending','Succeeded','Failed')");
         builder.Property(t => t.PaymentProvider).HasColumnName("payment_provider").HasMaxLength(20);
         builder.Property(t => t.PaymentToken).HasColumnName("payment_token").HasMaxLength(255);
-        builder.Property(t => t.PaymentChannel).HasColumnName("payment_channel").HasMaxLength(20);
+        builder.Property(t => t.PaymentChannel).HasColumnName("payment_channel").HasMaxLength(30);
         builder.Property(t => t.MaskedCardNo).HasColumnName("masked_card_no").HasMaxLength(30);
-        builder.Property(t => t.ProviderRef).HasColumnName("provider_ref").HasMaxLength(50);
+        builder.Property(t => t.ProviderRef).HasColumnName("provider_ref").HasMaxLength(255);
         builder.Property(t => t.RespCode).HasColumnName("resp_code").HasMaxLength(10);
-        builder.Property(t => t.RespDesc).HasColumnName("resp_desc").HasMaxLength(100);
+        builder.Property(t => t.RespDesc).HasColumnName("resp_desc").HasMaxLength(255);
         builder.Property(t => t.CreatedAt).HasColumnName("created_at");
         builder.Property(t => t.PaidAt).HasColumnName("paid_at");
         builder.Property(t => t.RedirectUrl).HasColumnName("redirect_url").HasMaxLength(500);

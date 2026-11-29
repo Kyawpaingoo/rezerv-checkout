@@ -1,4 +1,5 @@
 using Application.Checkout;
+using Application.PaymentResults;
 using Application.Payments;
 using Domain.Entities;
 using Domain.Enums;
@@ -17,6 +18,7 @@ public class CheckoutServiceTests
     private const int SavedCardId = 10;
     private const int OtherCustomersCardId = 20;
     private const string SavedCardToken = "saved-card-token";
+    private const string SavedCardMaskedNo = "411111XXXXXX1111";
     private const string Currency = "SGD";
     private const decimal OneTimePrice = 25.00m;
 
@@ -47,7 +49,7 @@ public class CheckoutServiceTests
             new CustomerCard
             {
                 Id = SavedCardId, CustomerId = CustomerId, CustomerToken = SavedCardToken,
-                MaskedCardNo = "411111XXXXXX1111", CreatedAt = DateTime.UtcNow,
+                MaskedCardNo = SavedCardMaskedNo, CreatedAt = DateTime.UtcNow,
             },
             new CustomerCard
             {
@@ -55,8 +57,15 @@ public class CheckoutServiceTests
                 MaskedCardNo = "520000XXXXXX0007", CreatedAt = DateTime.UtcNow,
             });
 
+        // The real saved-card steps over the same fakes, so these tests cover Do Payment + Inquiry too.
+        var recorder = new PaymentResultRecorder(
+            transactions, cards, new FakeCacheService(), TimeProvider.System, NullLogger<PaymentResultRecorder>.Instance);
+        var inquiry = new PaymentInquiryService(paymentGateway, recorder, NullLogger<PaymentInquiryService>.Instance);
+        var savedCardPayment = new SavedCardPayment(
+            paymentGateway, transactions, inquiry, NullLogger<SavedCardPayment>.Instance);
+
         service = new CheckoutService(
-            customers, products, cards, transactions, distributedLock, paymentGateway,
+            customers, products, cards, transactions, distributedLock, paymentGateway, savedCardPayment,
             new InvoiceNumberGenerator(TimeProvider.System), TimeProvider.System,
             NullLogger<CheckoutService>.Instance);
     }
@@ -227,6 +236,137 @@ public class CheckoutServiceTests
 
         Assert.Equal(TransactionStatus.Failed, Assert.Single(transactions.All).Status);
     }
+
+    [Fact]
+    public async Task CheckoutAsync_InvoiceNoAlreadyTaken_RetriesWithANewNumber()
+    {
+        transactions.InvoiceNoCollisionsToSimulate = 2;
+
+        var response = await CheckoutAsync(OneTimeProductId);
+
+        Assert.Equal(TransactionStatus.Pending, response.Status);
+        Assert.Equal(response.InvoiceNo, Assert.Single(transactions.All).InvoiceNo);
+        Assert.DoesNotContain(response.InvoiceNo, transactions.RejectedInvoiceNos);
+        Assert.Equal(1, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_InvoiceNoTakenOnEveryAttempt_ThrowsWithoutCallingTheGateway()
+    {
+        transactions.InvoiceNoCollisionsToSimulate = 3;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CheckoutAsync(OneTimeProductId));
+
+        Assert.Empty(transactions.All);
+        Assert.Equal(0, paymentGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardConfirmedByInquiry_ReturnsSucceededWithoutRedirect()
+    {
+        paymentGateway.InquiryResultFor = invoiceNo => InquiryResult(invoiceNo, PaymentOutcome.Succeeded, "0000");
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(TransactionStatus.Succeeded, response.Status);
+        Assert.Null(response.RedirectUrl);
+
+        var charged = paymentGateway.LastSavedCardRequest!;
+        Assert.Equal(response.InvoiceNo, charged.InvoiceNo);
+        Assert.Equal(FakePaymentGateway.PaymentToken, charged.PaymentToken);
+        Assert.Equal(SavedCardToken, charged.SavedCardToken);
+
+        var saved = Assert.Single(transactions.All);
+        Assert.Equal(TransactionStatus.Succeeded, saved.Status);
+        Assert.Equal("CC", saved.PaymentChannel);
+        Assert.Equal(SavedCardMaskedNo, saved.MaskedCardNo);
+        Assert.Equal(FakePaymentGateway.PaymentToken, saved.PaymentToken);
+        Assert.NotNull(saved.PaidAt);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardDeclinedByInquiry_MarksFailedWithTheReason()
+    {
+        paymentGateway.InquiryResultFor = invoiceNo => InquiryResult(invoiceNo, PaymentOutcome.Failed, "4005", "Do not honor");
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(TransactionStatus.Failed, response.Status);
+        var saved = Assert.Single(transactions.All);
+        Assert.Equal("4005", saved.RespCode);
+        Assert.Equal("Do not honor", saved.RespDesc);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardStillPendingAtInquiry_StaysPending()
+    {
+        paymentGateway.InquiryResultFor = invoiceNo => InquiryResult(invoiceNo, PaymentOutcome.Pending, "0001");
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(new CheckoutResponse(response.InvoiceNo, TransactionStatus.Pending, null), response);
+        Assert.Equal(TransactionStatus.Pending, Assert.Single(transactions.All).Status);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardInquiryReportsAnotherAmount_MarksFailed()
+    {
+        paymentGateway.InquiryResultFor = invoiceNo =>
+            InquiryResult(invoiceNo, PaymentOutcome.Succeeded, "0000") with { Amount = 1.00m };
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(TransactionStatus.Failed, response.Status);
+        Assert.Equal("MISMATCH", Assert.Single(transactions.All).RespCode);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardNeeds3DSecure_ReturnsTheUrlAndWaitsForTheReturn()
+    {
+        const string threeDSecureUrl = "https://bank.test/3ds";
+        paymentGateway.SavedCardResultToReturn = new SavedCardPaymentResult("1001", "Redirect to 3DS", threeDSecureUrl);
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(new CheckoutResponse(response.InvoiceNo, TransactionStatus.Pending, threeDSecureUrl), response);
+        Assert.Equal(threeDSecureUrl, Assert.Single(transactions.All).RedirectUrl);
+        Assert.Equal(0, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardDoPaymentUnreachable_AsksInquiryInsteadOfFailing()
+    {
+        // The card may have been charged even though Do Payment didn't answer.
+        paymentGateway.SavedCardExceptionToThrow = new PaymentGatewayException("2C2P request timed out.");
+        paymentGateway.InquiryResultFor = invoiceNo => InquiryResult(invoiceNo, PaymentOutcome.Succeeded, "0000");
+
+        var response = await CheckoutAsync(OneTimeProductId, SavedCardId);
+
+        Assert.Equal(TransactionStatus.Succeeded, response.Status);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    [Fact]
+    public async Task CheckoutAsync_SavedCardInquiryUnavailable_ReturnsPendingAndReplaysItWithoutNewCalls()
+    {
+        paymentGateway.InquiryResultFor = null;
+        var key = NewKey();
+
+        var first = await CheckoutAsync(OneTimeProductId, SavedCardId, key);
+        var second = await CheckoutAsync(OneTimeProductId, SavedCardId, key);
+
+        Assert.Equal(new CheckoutResponse(first.InvoiceNo, TransactionStatus.Pending, null), first);
+        Assert.Equal(first, second);
+        Assert.Equal(1, paymentGateway.CallCount);
+        Assert.Equal(1, paymentGateway.SavedCardCallCount);
+        Assert.Equal(1, paymentGateway.InquiryCallCount);
+    }
+
+    private static PaymentResult InquiryResult(
+        string invoiceNo, PaymentOutcome outcome, string respCode, string respDesc = "Transaction is successful.") => new(
+        invoiceNo, OneTimePrice, Currency, outcome, respCode, respDesc,
+        PaymentChannel: "CC", SavedCardMaskedNo, ProviderRef: "tran-ref-1", CustomerToken: SavedCardToken);
 
     private Task<CheckoutResponse> CheckoutAsync(int productId, int? cardId = null, string? idempotencyKey = null) =>
         service.CheckoutAsync(

@@ -37,6 +37,23 @@ export type CheckoutResponse = {
   redirectUrl: string | null;
 };
 
+export type Transaction = {
+  invoiceNo: string;
+  status: TransactionStatus;
+  customerId: number;
+  productId: number;
+  productName: string;
+  amount: number;
+  currency: string;
+  paymentChannel: string | null;
+  // Readable name of paymentChannel (e.g. "Mastercard"), computed by the API.
+  paymentMethod: string | null;
+  maskedCardNo: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  paidAt: string | null;
+};
+
 export type ProblemDetails = {
   status?: number;
   title?: string;

@@ -15,6 +15,9 @@ public sealed class ApplicationExceptionHandler(
     private const string PaymentProviderUnavailableDetail =
         "The payment provider could not be reached. Please try again later.";
 
+    // The exception message describes our JWT checks; the sender only needs to know it was rejected.
+    private const string InvalidNotificationDetail = "The notification could not be verified.";
+
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
@@ -56,6 +59,12 @@ public sealed class ApplicationExceptionHandler(
             Title = "Payment provider unavailable",
             Detail = PaymentProviderUnavailableDetail,
         },
+        PaymentNotificationException => new ProblemDetails
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Title = "Invalid notification",
+            Detail = InvalidNotificationDetail,
+        },
         _ => null,
     };
 
@@ -64,6 +73,13 @@ public sealed class ApplicationExceptionHandler(
         if (exception is PaymentGatewayException)
         {
             logger.LogError(exception, "Payment provider call failed");
+            return;
+        }
+
+        if (exception is PaymentNotificationException)
+        {
+            // A forgery attempt or a wrong secret key: worth a warning with the cause.
+            logger.LogWarning(exception, "Rejected payment notification");
             return;
         }
 

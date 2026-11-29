@@ -4,6 +4,14 @@ namespace Application.Abstractions;
 
 public interface ICustomerCardRepository
 {
+    // Returns false when the customer already has this token (unique index), so a repeated
+    // notification never saves the same card twice.
+    Task<bool> AddAsync(CustomerCard card, CancellationToken ct);
+
+    // The id of the customer's card with this token, or null. Used when AddAsync returned false, to
+    // find the card that an earlier notification (or an earlier payment with the same card) saved.
+    Task<int?> GetIdByTokenAsync(int customerId, string customerToken, CancellationToken ct);
+
     Task<IReadOnlyList<CustomerCard>> GetByCustomerIdAsync(int customerId, CancellationToken cancellationToken);
 
     // Returns null when the card does not exist or belongs to another customer. Always reads MySQL,

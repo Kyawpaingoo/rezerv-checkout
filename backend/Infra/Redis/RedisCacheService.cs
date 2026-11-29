@@ -23,6 +23,12 @@ internal sealed class RedisCacheService(IConnectionMultiplexer redis, ILogger<Re
             logger.LogWarning(ex, "Redis unavailable, cache miss for {CacheKey}", key);
             return null;
         }
+        catch (JsonException ex)
+        {
+            // E.g. written by an older version of the response before a field was added: reload it.
+            logger.LogWarning(ex, "Cached value for {CacheKey} could not be read, cache miss", key);
+            return null;
+        }
     }
 
     public async Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken cancellationToken) where T : class
@@ -35,6 +41,18 @@ internal sealed class RedisCacheService(IConnectionMultiplexer redis, ILogger<Re
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             logger.LogWarning(ex, "Redis unavailable, value not cached for {CacheKey}", key);
+        }
+    }
+
+    public async Task RemoveAsync(string key, CancellationToken ct)
+    {
+        try
+        {
+            await redis.GetDatabase().KeyDeleteAsync(key).WaitAsync(ct);
+        }
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        {
+            logger.LogWarning(ex, "Redis unavailable, could not remove {CacheKey}; it expires on its own", key);
         }
     }
 }

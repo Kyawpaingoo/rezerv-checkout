@@ -42,6 +42,64 @@ internal sealed record PaymentTokenRequest
     public string? Request3DS { get; init; }
 }
 
+// Decoded payload of a 2C2P payment result (backend notification or Payment Inquiry). Fields we don't use are ignored.
+internal sealed record PaymentResultPayload
+{
+    public string? InvoiceNo { get; init; }
+    public decimal? Amount { get; init; }
+    public string? CurrencyCode { get; init; }
+    public string? ChannelCode { get; init; }
+    public string? AccountNo { get; init; }      // masked card, e.g. 411111XXXXXX1111
+    public string? TranRef { get; init; }
+    public string? CustomerToken { get; init; }  // only when the customer ticked "save card"
+    public string? RespCode { get; init; }
+    public string? RespDesc { get; init; }
+}
+
+// Do Payment (Direct API): plain JSON, unlike every other 2C2P call. Charges the saved card behind
+// customerToken, using the paymentToken created for this invoice.
+internal sealed record DoPaymentRequest
+{
+    public required string PaymentToken { get; init; }
+    public required DoPaymentDetails Payment { get; init; }
+    public required string Locale { get; init; }
+}
+
+internal sealed record DoPaymentDetails
+{
+    public required DoPaymentCode Code { get; init; }
+    public required DoPaymentData Data { get; init; }
+}
+
+internal sealed record DoPaymentCode
+{
+    public required string ChannelCode { get; init; }
+}
+
+internal sealed record DoPaymentData
+{
+    public required string CustomerToken { get; init; }
+}
+
+// For respCode 1001, Data holds the 3-D Secure page the browser must be sent to.
+internal sealed record DoPaymentResponse
+{
+    public string? ChannelCode { get; init; }
+    public string? InvoiceNo { get; init; }
+    public string? Data { get; init; }
+    public string? RespCode { get; init; }
+    public string? RespDesc { get; init; }
+}
+
+// Payment Inquiry request (signed). The answer is a PaymentResultPayload, the same as the notification.
+internal sealed record PaymentInquiryRequest
+{
+    [JsonPropertyName("merchantID")]
+    public required string MerchantId { get; init; }
+    public required string InvoiceNo { get; init; }
+    public required string Locale { get; init; }
+}
+
 internal sealed record PaymentTokenResponse
 {
     public string? WebPaymentUrl { get; init; }
