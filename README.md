@@ -302,38 +302,52 @@ while Pending.
 ```mermaid
 sequenceDiagram
     participant B as Browser (Next.js)
+    participant API as Api controllers
     participant CS as CheckoutService
+    participant L as RedisDistributedLock
+    participant TR as TransactionRepository
     participant SC as SavedCardPayment
     participant GW as TwoC2PPaymentGateway
     participant P as 2C2P
     participant IS as PaymentInquiryService
     participant R as PaymentResultRecorder
-    participant TR as TransactionRepository
 
-    B->>CS: 1. POST /api/checkout (customerCardId) + Idempotency-Key
-    Note over CS: same replay check, lock and Pending insert as the hosted page. The card must be the customer's
-    CS->>GW: 2. CreatePaymentSessionAsync (customerToken, customerTokenOnly, request3DS N)
-    GW->>P: 3. Payment Token
-    P-->>GW: 4. paymentToken
-    CS->>SC: 5. PayAsync
-    SC->>GW: 6. PaySavedCardAsync
-    GW->>P: 7. Do Payment (plain JSON, channel CC)
-    P-->>GW: 8. respCode (+ 3DS URL)
+    B->>API: 1. POST /api/checkout (customerCardId) + Idempotency-Key
+    API->>CS: 2. CheckoutController → CheckoutAsync
+    CS->>TR: 3. GetByIdempotencyKeyAsync (seen before? replay it)
+    Note over CS: CustomerCardRepository.GetForCustomerAsync: the card must be the customer's, else 400
+    CS->>L: 4. AcquireAsync("checkout-lock:{key}")
+    Note over CS,L: null = another request holds it → 409
+    CS->>TR: 5. InsertAsync (status Pending, customer_card_id set)
+    CS->>GW: 6. CreatePaymentSessionAsync (customerToken, customerTokenOnly, request3DS N)
+    GW->>P: 7. Payment Token (signed JWT)
+    P-->>GW: 8. paymentToken (no hosted page used)
+    CS->>SC: 9. PayAsync
+    SC->>GW: 10. PaySavedCardAsync
+    GW->>P: 11. Do Payment (plain JSON, channel CC, customerToken)
+    P-->>GW: 12. respCode (+ 3DS URL)
     alt 1001: bank wants 3-D Secure
-        SC->>TR: 9a. SetPaymentSessionAsync (token + 3DS URL)
-        SC-->>B: 10a. redirectUrl = 3DS page
-        B->>P: 11a. 3DS challenge, then back to /payment/result
-        B->>IS: 12a. POST /api/transactions/{invoiceNo}/inquiry (via TransactionService)
+        SC->>TR: 13a. SetPaymentSessionAsync (token + 3DS URL)
+        SC-->>B: 14a. invoiceNo + redirectUrl = 3DS page
+        B->>P: 15a. 3DS challenge, then back to /payment/result
+        B->>API: 16a. POST /api/transactions/{invoiceNo}/inquiry
+        API->>IS: 17a. TransactionService.InquireAsync → ConfirmAsync
     else anything else (2000 is not success) or no answer
-        SC->>TR: 9b. SetPaymentSessionAsync (token)
-        SC->>IS: 10b. ConfirmAsync
+        SC->>TR: 13b. SetPaymentSessionAsync (token, no redirect)
+        SC->>IS: 14b. ConfirmAsync
     end
-    Note over B,TR: both branches continue at step 13
-    IS->>GW: 13. InquireAsync
-    GW->>P: 14. Payment Inquiry
-    P-->>GW: 15. signed result
-    IS->>R: 16. RecordAsync
-    R->>TR: 17. MarkSucceedIfPendingAsync / MarkFailedIfPendingAsync (0001/2001 stay Pending)
+    Note over B,R: both branches continue at step 18
+    IS->>GW: 18. InquireAsync
+    GW->>P: 19. Payment Inquiry
+    P-->>GW: 20. signed result
+    IS->>R: 21. RecordAsync
+    R->>TR: 22. MarkSucceedIfPendingAsync / MarkFailedIfPendingAsync
+    Note over R: amount + currency checked first. 0001/2001 stay Pending
+    CS-->>B: 23. invoiceNo + status, then /payment/result (no-3DS branch)
+    loop every 3 s while Pending
+        B->>API: 24. GET /api/transactions/{invoiceNo} (fresh from MySQL)
+        Note over B,API: 1st and every 5th poll: POST .../inquiry → PaymentInquiryService → R
+    end
 ```
 
 1. Check that `customerCardId` belongs to the customer (a card owned by someone else gets the same 400 as a missing one).
