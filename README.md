@@ -79,6 +79,16 @@ The required concurrency proof is in [backend/Tests/Checkout/CheckoutApiTests.cs
 - `ParallelRequestsWithOneKey_WithoutTheRedisLock_UniqueIndexStillAllowsOnePayment`: the same test with
   the lock disabled (as when Redis is down), proving the MySQL unique index alone still allows one payment.
 
+Run only the concurrency proof:
+```bash
+dotnet test backend/backend.slnx --filter "FullyQualifiedName~ParallelRequestsWithOneKey"
+```
+
+**Manual API checks:** [backend/Api/Api.http](backend/Api/Api.http) has a request for every endpoint, for
+Visual Studio, Rider, or VS Code with the REST Client extension. It covers the three payment paths, replaying
+an Idempotency-Key, the 400 validation errors, the transaction read and Payment Inquiry, and forged
+notifications (wrong key, `alg: none`) that must be rejected. Swagger UI's **Try it out** works too.
+
 ---
 
 ## 2. Configure 2C2P credentials
@@ -175,6 +185,42 @@ Errors are RFC 7807 problem details:
 ---
 
 ## 4. Payment flows
+
+New payment methods go through 2C2P's **hosted page** and are confirmed by the **backend notification**.
+Saved cards go through the **Direct API**: Payment Token, Do Payment, then Payment Inquiry. Both start
+with the same Payment Token request, and in both a result is only ever applied to a Pending row.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant API as Checkout API
+    participant DB as MySQL
+    participant P as 2C2P
+
+    B->>API: 1. POST /api/checkout + Idempotency-Key
+    API->>DB: 2. insert transaction (Pending)
+    API->>P: 3. Payment Token request
+    P-->>API: 4. paymentToken (+ webPaymentUrl)
+    alt New payment method: hosted page
+        API-->>B: 5a. redirectUrl = webPaymentUrl
+        B->>P: 6a. customer pays on the 2C2P hosted page
+        P->>API: 7a. backend notification (signed JWT)
+        API->>DB: 8a. verify, check amount + currency, update WHERE status = 'Pending'
+        API-->>P: 9a. 200
+        P->>B: 10a. back to /payment/result
+    else Saved card: Direct API
+        API->>P: 5b. Do Payment (customerToken)
+        P-->>API: 6b. respCode (2000 is not success)
+        API->>P: 7b. Payment Inquiry
+        P-->>API: 8b. signed result
+        API->>DB: 9b. verify, check amount + currency, update WHERE status = 'Pending'
+        API-->>B: 10b. invoiceNo + status, then /payment/result
+    end
+    B->>API: 11. GET /api/transactions/{invoiceNo} (polls while Pending)
+    API->>DB: 12. read status (never cached)
+```
+
+The two diagrams below show the same flows at class level.
 
 ### Payment Token parameters
 Every request is a signed JWT (`{ "payload": "<JWT>" }`) carrying `merchantID`, `invoiceNo`, `description`,

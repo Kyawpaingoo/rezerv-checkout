@@ -1,5 +1,25 @@
 @Api_HostAddress = http://localhost:5218
 
+# Manual API checks. Run each request from the editor (Visual Studio, Rider, or VS Code with the
+# REST Client extension). The API must be running: `docker compose up` or `dotnet run --project backend/Api`.
+#
+# An Idempotency-Key can be used once: sending the same key again replays the first response, which is the
+# point of the replay checks below. For a NEW payment, change the key (any UUID, e.g. from `[guid]::NewGuid()`).
+@oneTimeKey = 6a1f3c52-8e0b-4d7a-9c1e-2b4f5d6e7a01
+@recurringKey = 6a1f3c52-8e0b-4d7a-9c1e-2b4f5d6e7a02
+@savedCardKey = 6a1f3c52-8e0b-4d7a-9c1e-2b4f5d6e7a03
+@validationKey = 6a1f3c52-8e0b-4d7a-9c1e-2b4f5d6e7a04
+
+# Paste an invoiceNo from a checkout response here, and a card id from GET /api/customers/{id}/cards.
+@invoiceNo = INV-PASTE-ONE-HERE
+@cardId = 1
+
+### ---------- Lookups ----------
+
+GET {{Api_HostAddress}}/health
+
+###
+
 GET {{Api_HostAddress}}/api/customers
 Accept: application/json
 
@@ -10,6 +30,7 @@ Accept: application/json
 
 ###
 
+# Saved cards: masked number only, never the 2C2P customer token.
 GET {{Api_HostAddress}}/api/customers/1/cards
 Accept: application/json
 
@@ -23,4 +44,135 @@ Accept: application/json
 GET {{Api_HostAddress}}/api/products/3
 Accept: application/json
 
+### ---------- Checkout: the three payment paths ----------
+
+# OneTime product, new payment method → 200 Pending + redirectUrl (2C2P hosted page, every method).
+# Open redirectUrl in a browser to pay.
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{oneTimeKey}}
+
+{ "customerId": 1, "productId": 1, "customerCardId": null }
+
 ###
+
+# Recurring product, new payment method → hosted page with card only and the save-card option.
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{recurringKey}}
+
+{ "customerId": 1, "productId": 3, "customerCardId": null }
+
+###
+
+# Saved card (set @cardId first) → no hosted page: Succeeded/Failed at once, or a 3DS redirectUrl.
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{savedCardKey}}
+
+{ "customerId": 1, "productId": 1, "customerCardId": {{cardId}} }
+
+### ---------- Idempotency ----------
+
+# Same key as the OneTime checkout → the SAME invoiceNo and redirectUrl, and no second 2C2P call
+# (the API log shows "Returning existing checkout ..." instead of "2C2P payment token created ...").
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{oneTimeKey}}
+
+{ "customerId": 1, "productId": 1, "customerCardId": null }
+
+###
+
+# Same key, different product → still the ORIGINAL response: a key belongs to one purchase.
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{oneTimeKey}}
+
+{ "customerId": 1, "productId": 2, "customerCardId": null }
+
+### ---------- Validation (400 problem details, nothing created) ----------
+
+# Missing Idempotency-Key → 400
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+
+{ "customerId": 1, "productId": 1, "customerCardId": null }
+
+###
+
+# Idempotency-Key that isn't a UUID → 400
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: not-a-uuid
+
+{ "customerId": 1, "productId": 1, "customerCardId": null }
+
+###
+
+# Unknown customer → 400
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{validationKey}}
+
+{ "customerId": 999999, "productId": 1, "customerCardId": null }
+
+###
+
+# Unknown product → 400
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{validationKey}}
+
+{ "customerId": 1, "productId": 999999, "customerCardId": null }
+
+###
+
+# A card that isn't this customer's (customer 1's card used by customer 2) → 400
+POST {{Api_HostAddress}}/api/checkout
+Content-Type: application/json
+Idempotency-Key: {{validationKey}}
+
+{ "customerId": 2, "productId": 1, "customerCardId": {{cardId}} }
+
+### ---------- Result page reads ----------
+
+# Status from MySQL, never cached: the response has Cache-Control: no-store.
+GET {{Api_HostAddress}}/api/transactions/{{invoiceNo}}
+Accept: application/json
+
+###
+
+# Payment Inquiry for a Pending payment (what the result page calls on its 1st and every 5th poll).
+POST {{Api_HostAddress}}/api/transactions/{{invoiceNo}}/inquiry
+Accept: application/json
+
+###
+
+# Unknown invoice → 404
+GET {{Api_HostAddress}}/api/transactions/INV-DOES-NOT-EXIST
+Accept: application/json
+
+### ---------- Backend notification: forged payloads are rejected ----------
+
+# Not a JWT → 400
+POST {{Api_HostAddress}}/api/payments/2c2p/notification
+Content-Type: application/json
+
+{ "payload": "not-a-jwt" }
+
+###
+
+# A "payment succeeded" JWT signed with the WRONG key (this-is-not-the-merchant-secret) → 400, nothing changes
+POST {{Api_HostAddress}}/api/payments/2c2p/notification
+Content-Type: application/json
+
+{ "payload": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtZXJjaGFudElEIjoiZm9yZ2VkIiwiaW52b2ljZU5vIjoiSU5WLUZPUkdFRC0wMDAxIiwiYW1vdW50IjoyNSwiY3VycmVuY3lDb2RlIjoiU0dEIiwiY2hhbm5lbENvZGUiOiJWSSIsImFjY291bnRObyI6IjQxMTExMVhYWFhYWDExMTEiLCJ0cmFuUmVmIjoiZm9yZ2VkIiwicmVzcENvZGUiOiIwMDAwIiwicmVzcERlc2MiOiJTdWNjZXNzIn0.yJRiEzpf0U2NgV3yr6Kf-WHDr_5JkBQQ_WzphkdarHc" }
+
+###
+
+# Unsigned JWT ("alg": "none") → 400
+POST {{Api_HostAddress}}/api/payments/2c2p/notification
+Content-Type: application/json
+
+{ "payload": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpbnZvaWNlTm8iOiJJTlYtRk9SR0VELTAwMDEiLCJyZXNwQ29kZSI6IjAwMDAifQ." }

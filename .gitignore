@@ -489,9 +489,6 @@ $RECYCLE.BIN/
 # Local secrets (2C2P merchant key)
 backend/Api/appsettings.Development.json
 
-# Local AI assistant notes (not part of the submission)
-CLAUDE.md
-docs/
 
 # Next.js frontend (frontend/), from create-next-app's .gitignore
 # dependencies
