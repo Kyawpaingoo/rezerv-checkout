@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
-using Application.Abstractions;
+using Application.Abstractions.IRepository;
+using Application.Abstractions.IServices;
 using Application.Payments;
 using Domain.Entities;
 using Domain.Enums;
@@ -35,7 +36,7 @@ internal sealed class InMemoryCustomerCardRepository(params CustomerCard[] initi
     public IReadOnlyList<CustomerCard> All => cards;
 
     // Mirrors the unique (customer_id, customer_token) index.
-    public Task<bool> AddAsync(CustomerCard card, CancellationToken ct)
+    public Task<bool> InsertAsync(CustomerCard card, CancellationToken ct)
     {
         if (cards.Any(c => c.CustomerId == card.CustomerId && c.CustomerToken == card.CustomerToken))
         {
@@ -80,7 +81,7 @@ internal sealed class InMemoryTransactionRepository : ITransactionRepository
     public List<string> RejectedInvoiceNos { get; } = [];
 
     // Mirrors the unique indexes on idempotency_key and invoice_no.
-    public Task<TransactionInsertResult> TryAddAsync(Transaction transaction, CancellationToken cancellationToken)
+    public Task<TransactionInsertResult> InsertAsync(Transaction transaction, CancellationToken cancellationToken)
     {
         if (transactions.Any(t => t.IdempotencyKey == transaction.IdempotencyKey))
         {
@@ -183,7 +184,7 @@ internal sealed class FakeDistributedLock : IDistributedLock
 
     public ConcurrentQueue<string> AcquiredKeys { get; } = new();
 
-    public Task<IAsyncDisposable?> TryAcquireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken)
+    public Task<IAsyncDisposable?> AcquireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken)
     {
         if (IsHeldByAnotherRequest)
         {

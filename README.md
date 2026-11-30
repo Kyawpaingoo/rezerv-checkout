@@ -17,15 +17,30 @@ Stack: .NET 10 Web API (clean architecture), EF Core 10 + MySQL 8, Redis, Next.j
 ### Prerequisites
 - Docker (Docker Desktop on Windows/macOS)
 - 2C2P sandbox merchant ID and secret key
-- A tunnel so 2C2P can reach the backend notification URL: [ngrok](https://ngrok.com) or Cloudflare Tunnel
+- An **HTTPS tunnel** to the API, so 2C2P can reach the backend notification URL:
+  [ngrok](https://ngrok.com) or [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (Cloudflare Tunnel)
 - For manual runs and the tests: .NET 10 SDK and Node.js 20+
+
+### HTTPS tunnel for the API
+2C2P sends the backend notification to a public `https://` URL, so `localhost` won't work. Start a tunnel to
+the API's port 5218 in its own terminal, using either tool:
+```bash
+ngrok http 5218
+# or
+cloudflared tunnel --url http://localhost:5218
+```
+Copy the `https://…` URL it prints, add `/api/payments/2c2p/notification`, and put the result into
+`TWOC2P_BACKEND_RETURN_URL` (docker compose) or `TwoC2P:BackendReturnUrl` (dotnet run). Free tunnels get a
+new URL each time they start, so update the setting and restart the API after restarting the tunnel.
 
 ### Option A: `docker compose` (recommended)
 ```bash
 cp .env.example .env            # then fill in the three TWOC2P_* values (see §2)
-ngrok http 5218                 # in another terminal; copy the https URL into TWOC2P_BACKEND_RETURN_URL
-docker compose up --build
+docker compose up
 ```
+No `--build` needed: `api` and `web` have `pull_policy: build` in [docker-compose.yml](docker-compose.yml), so
+every `docker compose up` rebuilds their images from the current code. Docker's layer cache keeps a rebuild
+fast when nothing has changed. MySQL and Redis use the public `mysql:8.0` and `redis:7-alpine` images.
 
 | What | URL |
 |---|---|
@@ -93,20 +108,46 @@ for the failure-and-retry path.
 ## 3. Project structure
 
 ```
-backend/
-  Api/          Controllers, Swagger (XML comments + examples), RFC 7807 error mapping, DI wiring
-  Application/  Use cases: CheckoutService, SavedCardPayment, PaymentNotificationService,
-                PaymentInquiryService, PaymentResultRecorder, lookups with cache-aside
-    Abstractions/   every interface Application depends on (repositories, IPaymentGateway, IDistributedLock, ICacheService)
-    Payments/       provider-neutral payment types (PaymentSessionRequest/Result, PaymentResult, PaymentOutcome, ...)
-  Domain/       Entities (Customer, Product, Transaction, CustomerCard) and enums. No dependencies.
-  Infra/        EF Core + MySQL (configurations, migrations, seed, repositories), Redis lock + cache,
-                Payments/TwoC2P/ (typed HttpClient, JWT signing/verification, request/response models)
-  Tests/        xUnit: unit tests with fakes + API/repository tests on Testcontainers MySQL & Redis
-frontend/
-  app/          /checkout, /payment/return (route handler), /payment/result, /customers, /products
-  components/   checkout form, payment result + polling hook, UI building blocks
-  lib/          API client (problem details → ApiError), types, formatting
+backend/                              .NET 10 solution (backend.slnx)
+  Api/                                ASP.NET Core Web API
+    Controllers/                      Checkout, Customers, Products, Transactions, PaymentNotifications
+    ErrorHandling/                    ApplicationExceptionHandler: exceptions → RFC 7807 problem details
+    Program.cs                        DI wiring, Swagger (XML comments + examples), health checks
+  Application/                        Use cases; depends only on Domain
+    Abstractions/
+      IRepository/                    ICustomerRepository, IProductRepository, ICustomerCardRepository,
+                                      ITransactionRepository, TransactionInsertResult
+      IServices/                      one interface per service (ICheckoutService, IPaymentResultRecorder, ...)
+                                      + Infra-implemented ICacheService, IDistributedLock, IPaymentGateway
+    Payments/                         provider-neutral payment types (PaymentGatewayDtos.cs) + their exceptions
+    Checkout/                         CheckoutService, SavedCardPayment, InvoiceNumberGenerator, CheckoutDtos.cs
+    Notifications/                    PaymentNotificationService (backend notification)
+    PaymentResults/                   PaymentResultRecorder (the one place results are applied), PaymentInquiryService
+    Customers/ Products/ CustomerCards/ Transactions/
+                                      read services with cache-aside, each with its <Feature>Dtos.cs
+    LookupCache.cs                    cache keys and TTLs
+  Domain/                             No dependencies
+    Entities/                         Customer, Product, Transaction, CustomerCard
+    Enums/                            PaymentType, TransactionStatus
+  Infra/                              Implements the Application interfaces
+    Persistence/                      CheckoutDbContext, Configurations/ (mapping + seed), Migrations/,
+                                      Repositories/, MySqlErrors (duplicate-key detection)
+    Redis/                            RedisDistributedLock (SET NX PX + Lua release), RedisCacheService
+    Payments/TwoC2P/                  TwoC2PPaymentGateway (typed HttpClient), TwoC2PJwt (sign/verify),
+                                      TwoC2PModels, TwoC2POptions, TwoC2PResponseCodes, TwoC2PPaymentChannels
+    HealthChecks/                     MySQL (Unhealthy when down), Redis (Degraded when down)
+    DependencyInjection.cs            the one line that picks the active payment provider
+  Tests/                              xUnit: unit tests with fakes + API/repository tests on Testcontainers
+    Checkout/ Notifications/ Transactions/ Persistence/ Payments/TwoC2P/ Api/ ErrorHandling/
+frontend/                             Next.js 16 App Router, React 19, Tailwind 4
+  app/                                /checkout, /payment/return (route handler), /payment/result,
+                                      /customers, /products, error.tsx
+  components/
+    checkout/                         checkout-loader (Idempotency-Key per page load), checkout-form,
+                                      payment-method-options, order-summary, use-customer-cards
+    payment-result/                   payment-result, use-transaction-status (polling + Inquiry)
+    ui/                               presentational building blocks (button, select, table, panel, alert, ...)
+  lib/                                api.ts (fetch + ApiError from problem details), types.ts, format.ts
 ```
 
 Dependencies point inwards: `Domain ← Application ← Infra / Api`. 2C2P, MySQL and Redis sit behind
@@ -149,6 +190,44 @@ The response JWT is verified (HS256 only, so `alg: none` is rejected). `0000` �
 return `webPaymentUrl`. Any other code → the transaction is marked **Failed** with `respCode`/`respDesc`.
 
 ### Hosted page (new payment method)
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (Next.js)
+    participant API as Api controllers
+    participant CS as CheckoutService
+    participant L as RedisDistributedLock
+    participant TR as TransactionRepository
+    participant GW as TwoC2PPaymentGateway
+    participant P as 2C2P
+    participant NS as PaymentNotificationService
+    participant R as PaymentResultRecorder
+
+    B->>API: 1. POST /api/checkout + Idempotency-Key
+    API->>CS: 2. CheckoutController → CheckoutAsync
+    CS->>TR: 3. GetByIdempotencyKeyAsync (seen before? replay it)
+    CS->>L: 4. AcquireAsync("checkout-lock:{key}")
+    Note over CS,L: null = another request holds it → 409
+    CS->>TR: 5. InsertAsync (status Pending, unique idempotency_key)
+    CS->>GW: 6. CreatePaymentSessionAsync
+    GW->>P: 7. Payment Token (signed JWT)
+    P-->>GW: 8. paymentToken + webPaymentUrl
+    CS->>TR: 9. SetPaymentSessionAsync (token + redirectUrl)
+    CS-->>B: 10. invoiceNo + redirectUrl
+    B->>P: 11. customer pays on the hosted page
+    P->>NS: 12. POST /api/payments/2c2p/notification (via PaymentNotificationsController)
+    NS->>GW: 13. ReadPaymentResultAsync (verify JWT)
+    NS->>R: 14. RecordAsync (after GetByInvoiceNoAsync)
+    R->>TR: 15. MarkSucceedIfPendingAsync / MarkFailedIfPendingAsync
+    Note over R: amount + currency checked first. A Recurring card is saved once via CustomerCardRepository.InsertAsync
+    NS-->>P: 16. 200
+    P->>B: 17. return to /payment/return → 303 /payment/result
+    loop every 3 s while Pending
+        B->>API: 18. GET /api/transactions/{invoiceNo} (fresh from MySQL)
+        Note over B,API: 1st and every 5th poll: POST .../inquiry → PaymentInquiryService → R
+    end
+```
+
 1. Insert a **Pending** transaction (`invoiceNo`, idempotency key, amount copied from the product), then request the Payment Token.
 2. The browser goes to `webPaymentUrl`; the customer pays there (3DS is handled by 2C2P).
 3. 2C2P POSTs the **backend notification**. The handler runs these steps:
@@ -173,6 +252,44 @@ while Pending.
   leave the row Pending, so a customer who is still paying is never failed early.
 
 ### Saved card (Direct API)
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (Next.js)
+    participant CS as CheckoutService
+    participant SC as SavedCardPayment
+    participant GW as TwoC2PPaymentGateway
+    participant P as 2C2P
+    participant IS as PaymentInquiryService
+    participant R as PaymentResultRecorder
+    participant TR as TransactionRepository
+
+    B->>CS: 1. POST /api/checkout (customerCardId) + Idempotency-Key
+    Note over CS: same replay check, lock and Pending insert as the hosted page. The card must be the customer's
+    CS->>GW: 2. CreatePaymentSessionAsync (customerToken, customerTokenOnly, request3DS N)
+    GW->>P: 3. Payment Token
+    P-->>GW: 4. paymentToken
+    CS->>SC: 5. PayAsync
+    SC->>GW: 6. PaySavedCardAsync
+    GW->>P: 7. Do Payment (plain JSON, channel CC)
+    P-->>GW: 8. respCode (+ 3DS URL)
+    alt 1001: bank wants 3-D Secure
+        SC->>TR: 9a. SetPaymentSessionAsync (token + 3DS URL)
+        SC-->>B: 10a. redirectUrl = 3DS page
+        B->>P: 11a. 3DS challenge, then back to /payment/result
+        B->>IS: 12a. POST /api/transactions/{invoiceNo}/inquiry (via TransactionService)
+    else anything else (2000 is not success) or no answer
+        SC->>TR: 9b. SetPaymentSessionAsync (token)
+        SC->>IS: 10b. ConfirmAsync
+    end
+    Note over B,TR: both branches continue at step 13
+    IS->>GW: 13. InquireAsync
+    GW->>P: 14. Payment Inquiry
+    P-->>GW: 15. signed result
+    IS->>R: 16. RecordAsync
+    R->>TR: 17. MarkSucceedIfPendingAsync / MarkFailedIfPendingAsync (0001/2001 stay Pending)
+```
+
 1. Check that `customerCardId` belongs to the customer (a card owned by someone else gets the same 400 as a missing one).
 2. Request a Payment Token with the saved-card parameters.
 3. Call **Do Payment**: plain JSON, not JWT, with `paymentToken`, `payment.code.channelCode: "CC"` and `payment.data.customerToken`.
@@ -225,11 +342,66 @@ All payment results (notification and Inquiry) go through one class, `PaymentRes
 Four tables, created by EF Core migrations ([backend/Infra/Persistence/Migrations](backend/Infra/Persistence/Migrations)):
 `customer`, `product`, `transaction`, `customer_card`.
 
-- Money is `DECIMAL(12,2)`; currency `CHAR(3)`; `status` and `payment_type` are MySQL `ENUM`s; all timestamps are UTC.
-- Unique indexes:
-  - `transaction.idempotency_key` and `transaction.invoice_no`
-  - `customer_card (customer_id, customer_token)`
-  - `customer.email`
+```
+customer 1 ──< transaction >── 1 product
+customer 1 ──< customer_card 1 ──< transaction   (customer_card_id is optional)
+```
+
+**`customer`** (3 seeded rows)
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `INT` | no | PK, auto-increment |
+| `first_name` | `VARCHAR(100)` | no | |
+| `last_name` | `VARCHAR(100)` | no | |
+| `email` | `VARCHAR(255)` | no | unique `ux_customer_email` |
+
+**`product`** (4 seeded rows: 2 OneTime, 2 Recurring)
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `INT` | no | PK, auto-increment |
+| `name` | `VARCHAR(150)` | no | |
+| `description` | `VARCHAR(500)` | no | |
+| `price` | `DECIMAL(12,2)` | no | copied to `transaction.amount` at checkout |
+| `currency` | `CHAR(3)` | no | `SGD` |
+| `payment_type` | `ENUM('OneTime','Recurring')` | no | decides the Payment Token parameters |
+
+**`transaction`**
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `BIGINT` | no | PK, auto-increment |
+| `customer_id` | `INT` | no | FK → `customer` |
+| `product_id` | `INT` | no | FK → `product` |
+| `customer_card_id` | `INT` | yes | FK → `customer_card`: the card charged, or the card this payment saved |
+| `invoice_no` | `VARCHAR(50)` | no | unique `ux_transaction_invoice_no`; sent to 2C2P |
+| `idempotency_key` | `VARCHAR(100)` | no | unique `ux_transaction_idempotency_key`: the final duplicate guard |
+| `amount` | `DECIMAL(12,2)` | no | |
+| `currency` | `CHAR(3)` | no | |
+| `status` | `ENUM('Pending','Succeeded','Failed')` | no | changed only by `UPDATE … WHERE status = 'Pending'` |
+| `payment_provider` | `VARCHAR(20)` | no | `IPaymentGateway.ProviderName`, e.g. `2C2P` |
+| `payment_token` | `VARCHAR(255)` | yes | set once 2C2P has answered the Payment Token request |
+| `redirect_url` | `VARCHAR(500)` | yes | hosted page or 3DS URL, returned on replay |
+| `payment_channel` | `VARCHAR(30)` | yes | e.g. `CC`, from the payment result |
+| `masked_card_no` | `VARCHAR(30)` | yes | e.g. `411111XXXXXX1111` |
+| `provider_ref` | `VARCHAR(255)` | yes | 2C2P `tranRef` |
+| `resp_code` | `VARCHAR(10)` | yes | 2C2P response code (or `MISMATCH`) |
+| `resp_desc` | `VARCHAR(255)` | yes | 2C2P response description |
+| `created_at` | `DATETIME(6)` | no | UTC |
+| `paid_at` | `DATETIME(6)` | yes | UTC, set when Succeeded |
+
+**`customer_card`**
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `INT` | no | PK, auto-increment |
+| `customer_id` | `INT` | no | FK → `customer` |
+| `customer_token` | `VARCHAR(100)` | no | 2C2P token; unique with `customer_id` (`ux_customer_card_customer_token`) |
+| `masked_card_no` | `VARCHAR(30)` | no | shown in the saved-card list |
+| `created_at` | `DATETIME(6)` | no | UTC |
+
+- All timestamps are UTC (an EF value converter makes sure values read back are marked UTC).
 - Foreign keys use `RESTRICT`, so payment records are never deleted along with a customer, product or card.
 - **No card numbers or CVV are stored.** Only 2C2P's masked `accountNo` (e.g. `411111XXXXXX1111`) and the `customerToken` are kept.
 - Columns added beyond the brief's minimum:
@@ -265,25 +437,27 @@ Four tables, created by EF Core migrations ([backend/Infra/Persistence/Migration
   (`2002`), which correctly means Pending. No money has moved, and the next attempt uses a new
   Idempotency-Key, so this can't cause a double charge. If the customer *did* pay before closing the tab,
   the backend notification still arrives and marks the payment Succeeded.
+- **A key whose first request crashed** after the insert but before 2C2P answered stays "in progress" (409)
+  for good. No payment page was ever handed out, so no money can have moved; the customer's next attempt
+  on a fresh page load uses a new key.
 - **No authentication** (out of scope): anyone can pick any customer.
-- **Not verified in the real sandbox yet:** Do Payment sends only `payment.data.customerToken`. 2C2P marks
-  `name`/`email` as conditional; if the sandbox asks for them, they come from the customer record.
 
 ## 8. With more time
 
+- **Each customer's transaction history list.** A `GET /api/customers/{id}/transactions` endpoint and a page
+  listing that customer's payments with their status, amount and card. It reads MySQL directly, like the
+  result page, because transaction status is never cached.
+- **Refunds** through 2C2P's refund API. A refund would get its own record and status, and use the same
+  rules as payments: an idempotency key per request, and conditional updates so a duplicate can't refund twice.
+- **A second provider.** Implement `IPaymentGateway` in a new `Infra/Payments/<Provider>/` folder and switch
+  the one DI line in `Infra/DependencyInjection.cs`. Application code doesn't change, and each transaction
+  already records its `payment_provider`.
 - **Expire abandoned payments.** Inquiry alone can't settle an abandoned hosted page, because it keeps
   answering "not found". The fix has two parts:
   1. Send `paymentExpiry` in the Payment Token request, so 2C2P stops accepting payment after a set time.
-  2. Run a background job that marks Pending rows past that time as Failed ("Expired").
-     It would run Inquiry first, so a payment whose notification was lost still becomes Succeeded.
-     With several API instances, it would need a lock or row claiming so that each row is asked about only once.
+  2. Run a background job that marks Pending rows past that time as Failed ("Expired"). It runs Inquiry
+     first, so a payment whose notification was lost still becomes Succeeded. With several API instances,
+     it needs a lock or row claiming so each row is handled only once.
 
   This is safe only once the sandbox confirms that 2C2P really enforces `paymentExpiry`; the docs show the
-  field but not its behaviour. Otherwise a late payment could be charged while the row is already Failed,
-  and the Succeeded notification could no longer apply.
-- A key whose first request crashed after the insert but before 2C2P answered stays "in progress" (409) for
-  good. A sweep could mark such rows Failed after the lock TTL, because no payment page was ever handed out.
-- Reject key reuse with a different body (**422**), like Stripe does.
-- Process notifications through an **outbox/queue** so the 200 never waits on the database.
-- Refunds, and a second provider implementing `IPaymentGateway`.
-- Metrics and alerts on `MISMATCH`, rejected notifications and long-Pending transactions.
+  field but not its behaviour. Otherwise a late payment could be charged while the row is already Failed.

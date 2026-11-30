@@ -1,14 +1,21 @@
-using Application.Abstractions;
+using Application.Abstractions.IRepository;
 using Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace Infra.Persistence.Repositories;
 
-internal sealed class ProductRepository(CheckoutDbContext db) : IProductRepository
+internal sealed class ProductRepository : IProductRepository
 {
+    private readonly CheckoutDbContext _dbContext;
+
+    public ProductRepository(CheckoutDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
     public async Task<IReadOnlyList<Product>> GetAllAsync(CancellationToken cancellationToken)
     {
-        return await db.Products
+        return await _dbContext.Products
             .AsNoTracking()
             .OrderBy(p => p.Id)
             .ToListAsync(cancellationToken);
@@ -16,7 +23,7 @@ internal sealed class ProductRepository(CheckoutDbContext db) : IProductReposito
 
     public async Task<Product?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
-        return await db.Products
+        return await _dbContext.Products
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
     }

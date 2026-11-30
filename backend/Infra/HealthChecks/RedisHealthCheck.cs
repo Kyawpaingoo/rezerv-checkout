@@ -3,13 +3,20 @@ using StackExchange.Redis;
 
 namespace Infra.HealthChecks;
 
-internal sealed class RedisHealthCheck(IConnectionMultiplexer redis) : IHealthCheck
+internal sealed class RedisHealthCheck : IHealthCheck
 {
+    private readonly IConnectionMultiplexer _redis;
+
+    public RedisHealthCheck(IConnectionMultiplexer redis)
+    {
+        _redis = redis;
+    }
+
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         try
         {
-            var latency = await redis.GetDatabase().PingAsync();
+            var latency = await _redis.GetDatabase().PingAsync();
             return HealthCheckResult.Healthy($"PING {latency.TotalMilliseconds:F0} ms");
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)

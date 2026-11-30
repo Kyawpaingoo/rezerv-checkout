@@ -1,7 +1,7 @@
 using Application.Payments;
 using Domain.Entities;
 
-namespace Application.Abstractions;
+namespace Application.Abstractions.IRepository;
 
 // Every read goes to MySQL: transaction status is never cached.
 public interface ITransactionRepository
@@ -9,7 +9,7 @@ public interface ITransactionRepository
     // Inserts the Pending transaction, or reports which unique index rejected it. The idempotency key
     // index is the last guard against a second 2C2P call when the Redis lock is missing (Redis down)
     // or expired.
-    Task<TransactionInsertResult> TryAddAsync(Transaction transaction, CancellationToken cancellationToken);
+    Task<TransactionInsertResult> InsertAsync(Transaction transaction, CancellationToken cancellationToken);
 
     // Checkout replay: the original transaction for a repeated Idempotency-Key.
     Task<Transaction?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken);

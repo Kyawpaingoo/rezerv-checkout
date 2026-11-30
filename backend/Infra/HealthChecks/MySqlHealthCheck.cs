@@ -3,11 +3,18 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Infra.HealthChecks;
 
-internal sealed class MySqlHealthCheck(CheckoutDbContext db) : IHealthCheck
+internal sealed class MySqlHealthCheck : IHealthCheck
 {
+    private readonly CheckoutDbContext _dbContext;
+
+    public MySqlHealthCheck(CheckoutDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
-        return await db.Database.CanConnectAsync(cancellationToken)
+        return await _dbContext.Database.CanConnectAsync(cancellationToken)
             ? HealthCheckResult.Healthy()
             : new HealthCheckResult(context.Registration.FailureStatus, "Cannot connect to MySQL.");
     }

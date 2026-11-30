@@ -10,47 +10,47 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
     private const int OtherSeededCustomerId = 2;
 
     [Fact]
-    public async Task AddAsync_NewToken_SavesTheCard()
+    public async Task InsertAsync_NewToken_SavesTheCard()
     {
         var token = NewToken();
 
-        Assert.True(await AddAsync(NewCard(SeededCustomerId, token)));
+        Assert.True(await InsertAsync(NewCard(SeededCustomerId, token)));
 
         var cards = await GetCardsAsync(SeededCustomerId);
         Assert.Contains(cards, c => c.CustomerToken == token);
     }
 
     [Fact]
-    public async Task AddAsync_SameTokenTwice_ReturnsFalseAndKeepsOneCard()
+    public async Task InsertAsync_SameTokenTwice_ReturnsFalseAndKeepsOneCard()
     {
         var token = NewToken();
-        await AddAsync(NewCard(SeededCustomerId, token));
+        await InsertAsync(NewCard(SeededCustomerId, token));
 
-        Assert.False(await AddAsync(NewCard(SeededCustomerId, token)));
+        Assert.False(await InsertAsync(NewCard(SeededCustomerId, token)));
 
         var cards = await GetCardsAsync(SeededCustomerId);
         Assert.Single(cards, c => c.CustomerToken == token);
     }
 
     [Fact]
-    public async Task AddAsync_InParallel_SavesTheCardOnce()
+    public async Task InsertAsync_InParallel_SavesTheCardOnce()
     {
         var token = NewToken();
 
-        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => AddAsync(NewCard(SeededCustomerId, token))));
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => InsertAsync(NewCard(SeededCustomerId, token))));
 
         Assert.Single(results, added => added);
         Assert.Single(await GetCardsAsync(SeededCustomerId), c => c.CustomerToken == token);
     }
 
     [Fact]
-    public async Task AddAsync_SameTokenForAnotherCustomer_IsAllowed()
+    public async Task InsertAsync_SameTokenForAnotherCustomer_IsAllowed()
     {
         // The unique index is (customer_id, customer_token), not the token alone.
         var token = NewToken();
-        await AddAsync(NewCard(SeededCustomerId, token));
+        await InsertAsync(NewCard(SeededCustomerId, token));
 
-        Assert.True(await AddAsync(NewCard(OtherSeededCustomerId, token)));
+        Assert.True(await InsertAsync(NewCard(OtherSeededCustomerId, token)));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
     {
         var token = NewToken();
         var card = NewCard(SeededCustomerId, token);
-        await AddAsync(card);
+        await InsertAsync(card);
 
         await using var db = mySql.CreateDbContext();
         var repository = new CustomerCardRepository(db);
@@ -68,10 +68,10 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         Assert.Null(await repository.GetIdByTokenAsync(SeededCustomerId, NewToken(), CancellationToken.None));
     }
 
-    private async Task<bool> AddAsync(CustomerCard card)
+    private async Task<bool> InsertAsync(CustomerCard card)
     {
         await using var db = mySql.CreateDbContext();
-        return await new CustomerCardRepository(db).AddAsync(card, CancellationToken.None);
+        return await new CustomerCardRepository(db).InsertAsync(card, CancellationToken.None);
     }
 
     private async Task<IReadOnlyList<CustomerCard>> GetCardsAsync(int customerId)

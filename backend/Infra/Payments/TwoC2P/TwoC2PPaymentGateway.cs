@@ -1,6 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using Application.Abstractions;
+using Application.Abstractions.IServices;
 using Application.Payments;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,11 +8,7 @@ using Microsoft.Extensions.Options;
 namespace Infra.Payments.TwoC2P;
 
 // 2C2P Payment API v4.3. Called through a typed HttpClient (BaseAddress = TwoC2POptions.BaseUrl).
-internal sealed class TwoC2PPaymentGateway(
-    HttpClient httpClient,
-    TwoC2PJwt jwt,
-    IOptions<TwoC2POptions> options,
-    ILogger<TwoC2PPaymentGateway> logger) : IPaymentGateway
+internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 {
     public const string Name = "2C2P";
 
@@ -23,7 +19,22 @@ internal sealed class TwoC2PPaymentGateway(
     private const string ThreeDSecureDisabled = "N";
     private const string Locale = "en";
 
-    private readonly TwoC2POptions settings = options.Value;
+    private readonly HttpClient _httpClient;
+    private readonly TwoC2PJwt _jwt;
+    private readonly TwoC2POptions _settings;
+    private readonly ILogger<TwoC2PPaymentGateway> _logger;
+
+    public TwoC2PPaymentGateway(
+        HttpClient httpClient,
+        TwoC2PJwt jwt,
+        IOptions<TwoC2POptions> options,
+        ILogger<TwoC2PPaymentGateway> logger)
+    {
+        _httpClient = httpClient;
+        _jwt = jwt;
+        _settings = options.Value;
+        _logger = logger;
+    }
 
     public string ProviderName => Name;
 
@@ -45,13 +56,13 @@ internal sealed class TwoC2PPaymentGateway(
                 return LogAndReturnFailure(request.InvoiceNo, envelope.RespCode, envelope.RespDesc);
             }
 
-            var response = await jwt.ReadAsync<PaymentTokenResponse>(envelope.Payload);
+            var response = await _jwt.ReadAsync<PaymentTokenResponse>(envelope.Payload);
             if (response.RespCode != TwoC2PResponseCodes.Success || string.IsNullOrEmpty(response.PaymentToken))
             {
                 return LogAndReturnFailure(request.InvoiceNo, response.RespCode, response.RespDesc);
             }
 
-            logger.LogInformation("2C2P payment token created for {InvoiceNo}", request.InvoiceNo);
+            _logger.LogInformation("2C2P payment token created for {InvoiceNo}", request.InvoiceNo);
             return new PaymentSessionResult(
                 IsSuccess: true,
                 response.PaymentToken,
@@ -82,7 +93,7 @@ internal sealed class TwoC2PPaymentGateway(
         var respCode = response.RespCode ?? TwoC2PResponseCodes.Unknown;
         var respDesc = response.RespDesc ?? string.Empty;
 
-        logger.LogInformation("2C2P Do Payment for {InvoiceNo} answered {RespCode} {RespDesc}",
+        _logger.LogInformation("2C2P Do Payment for {InvoiceNo} answered {RespCode} {RespDesc}",
             request.InvoiceNo, respCode, respDesc);
 
         if (respCode != TwoC2PResponseCodes.RedirectRequired)
@@ -105,7 +116,7 @@ internal sealed class TwoC2PPaymentGateway(
     {
         var inquiryRequest = new PaymentInquiryRequest
         {
-            MerchantId = settings.MerchantId,
+            MerchantId = _settings.MerchantId,
             InvoiceNo = invoiceNo,
             Locale = Locale
         };
@@ -121,7 +132,7 @@ internal sealed class TwoC2PPaymentGateway(
         PaymentResultPayload response;
         try
         {
-            response = await jwt.ReadAsync<PaymentResultPayload>(envelope.Payload);
+            response = await _jwt.ReadAsync<PaymentResultPayload>(envelope.Payload);
         }
         catch (JsonException ex)
         {
@@ -133,7 +144,7 @@ internal sealed class TwoC2PPaymentGateway(
             ?? throw new PaymentGatewayException(
                 $"2C2P Payment Inquiry result is missing required fields ({response.RespCode} {response.RespDesc}).");
 
-        logger.LogInformation("2C2P Payment Inquiry for {InvoiceNo} answered {RespCode} {RespDesc}",
+        _logger.LogInformation("2C2P Payment Inquiry for {InvoiceNo} answered {RespCode} {RespDesc}",
             invoiceNo, result.RespCode, result.RespDesc);
 
         return result;
@@ -146,7 +157,7 @@ internal sealed class TwoC2PPaymentGateway(
         PaymentResultPayload response;
         try
         {
-            response = await jwt.ReadAsync<PaymentResultPayload>(payload);
+            response = await _jwt.ReadAsync<PaymentResultPayload>(payload);
         }
         catch (Exception ex) when (ex is PaymentGatewayException or JsonException)
         {
@@ -159,6 +170,7 @@ internal sealed class TwoC2PPaymentGateway(
             ?? throw new PaymentNotificationException("2C2P payment result is missing required fields.");
     }
 
+    #region Private Methods
     // Null when a field we need to match the transaction is missing.
     private static PaymentResult? ToPaymentResult(PaymentResultPayload response)
     {
@@ -185,13 +197,13 @@ internal sealed class TwoC2PPaymentGateway(
     {
         var tokenRequest = new PaymentTokenRequest
         {
-            MerchantId = settings.MerchantId,
+            MerchantId = _settings.MerchantId,
             InvoiceNo = request.InvoiceNo,
             Description = request.Description,
             Amount = request.Amount,
             CurrencyCode = request.Currency,
-            FrontendReturnUrl = $"{settings.FrontendReturnUrl}?invoiceNo={Uri.EscapeDataString(request.InvoiceNo)}",
-            BackendReturnUrl = settings.BackendReturnUrl
+            FrontendReturnUrl = $"{_settings.FrontendReturnUrl}?invoiceNo={Uri.EscapeDataString(request.InvoiceNo)}",
+            BackendReturnUrl = _settings.BackendReturnUrl
         };
 
         return request.Mode switch
@@ -232,7 +244,7 @@ internal sealed class TwoC2PPaymentGateway(
     // Every 2C2P call except Do Payment: { "payload": "<JWT>" } both ways.
     private Task<TwoC2PEnvelope> PostSignedAsync<T>(string path, T payload, CancellationToken cancellationToken)
     {
-        var body = new TwoC2PEnvelope { Payload = jwt.Sign(payload) };
+        var body = new TwoC2PEnvelope { Payload = _jwt.Sign(payload) };
         return PostJsonAsync<TwoC2PEnvelope, TwoC2PEnvelope>(path, body, cancellationToken);
     }
 
@@ -241,7 +253,7 @@ internal sealed class TwoC2PPaymentGateway(
     {
         try
         {
-            using var response = await httpClient.PostAsJsonAsync(path, body, TwoC2PJson.Options, cancellationToken);
+            using var response = await _httpClient.PostAsJsonAsync(path, body, TwoC2PJson.Options, cancellationToken);
             response.EnsureSuccessStatusCode();
 
             return await response.Content.ReadFromJsonAsync<TResponse>(TwoC2PJson.Options, cancellationToken)
@@ -267,9 +279,10 @@ internal sealed class TwoC2PPaymentGateway(
         var code = respCode ?? TwoC2PResponseCodes.Unknown;
         var description = respDesc ?? string.Empty;
 
-        logger.LogWarning("2C2P payment token rejected for {InvoiceNo}: {RespCode} {RespDesc}",
+        _logger.LogWarning("2C2P payment token rejected for {InvoiceNo}: {RespCode} {RespDesc}",
             invoiceNo, code, description);
 
         return new PaymentSessionResult(IsSuccess: false, PaymentToken: null, RedirectUrl: null, code, description);
     }
+    #endregion
 }

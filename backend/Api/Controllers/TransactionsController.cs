@@ -1,3 +1,4 @@
+using Application.Abstractions.IServices;
 using Application.Transactions;
 using Microsoft.AspNetCore.Mvc;
 
@@ -5,8 +6,15 @@ namespace Api.Controllers;
 
 [ApiController]
 [Route("api/transactions")]
-public class TransactionsController(TransactionService transactionService) : ControllerBase
+public class TransactionsController : ControllerBase
 {
+    private readonly ITransactionService _transactionService;
+
+    public TransactionsController(ITransactionService transactionService)
+    {
+        _transactionService = transactionService;
+    }
+
     /// <summary>Status and details of one payment, for the result page. Poll it while Status is Pending.</summary>
     [HttpGet("{invoiceNo}")]
     // no-store: the status changes when the notification arrives, so neither the browser nor a proxy may cache it.
@@ -15,7 +23,7 @@ public class TransactionsController(TransactionService transactionService) : Con
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     public async Task<IActionResult> GetByInvoiceNo(string invoiceNo, CancellationToken ct)
     {
-        var transaction = await transactionService.GetByInvoiceNoAsync(invoiceNo, ct);
+        var transaction = await _transactionService.GetByInvoiceNoAsync(invoiceNo, ct);
         if (transaction is null)
         {
             return TransactionNotFound(invoiceNo);
@@ -39,7 +47,7 @@ public class TransactionsController(TransactionService transactionService) : Con
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     public async Task<IActionResult> Inquire(string invoiceNo, CancellationToken ct)
     {
-        var transaction = await transactionService.InquireAsync(invoiceNo, ct);
+        var transaction = await _transactionService.InquireAsync(invoiceNo, ct);
         if (transaction is null)
         {
             return TransactionNotFound(invoiceNo);
@@ -48,8 +56,10 @@ public class TransactionsController(TransactionService transactionService) : Con
         return Ok(transaction);
     }
 
+    #region Private Methods
     private ObjectResult TransactionNotFound(string invoiceNo) => Problem(
         statusCode: StatusCodes.Status404NotFound,
         title: "Transaction not found",
         detail: $"Transaction {invoiceNo} does not exist.");
+    #endregion
 }

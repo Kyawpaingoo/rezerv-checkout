@@ -4,8 +4,12 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Infra.Persistence;
 
-public class CheckoutDbContext(DbContextOptions<CheckoutDbContext> options) : DbContext(options)
+public class CheckoutDbContext : DbContext
 {
+    public CheckoutDbContext(DbContextOptions<CheckoutDbContext> options) : base(options)
+    {
+    }
+
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
@@ -23,7 +27,13 @@ public class CheckoutDbContext(DbContextOptions<CheckoutDbContext> options) : Db
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
     }
 
-    private class UtcDateTimeConverter() : ValueConverter<DateTime, DateTime>(
-        toDb => toDb,
-        fromDb => DateTime.SpecifyKind(fromDb, DateTimeKind.Utc));
+    private class UtcDateTimeConverter : ValueConverter<DateTime, DateTime>
+    {
+        public UtcDateTimeConverter()
+            : base(
+                toDb => toDb,
+                fromDb => DateTime.SpecifyKind(fromDb, DateTimeKind.Utc))
+        {
+        }
+    }
 }

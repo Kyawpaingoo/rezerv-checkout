@@ -1,6 +1,6 @@
 using Application.Payments;
 
-namespace Application.Abstractions;
+namespace Application.Abstractions.IServices;
 
 // The payment provider seen from Application. Exactly one implementation is registered in Infra,
 // so another provider can be added there without changing checkout or notification code.

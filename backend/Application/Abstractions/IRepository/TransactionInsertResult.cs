@@ -1,6 +1,6 @@
-namespace Application.Abstractions;
+namespace Application.Abstractions.IRepository;
 
-// What ITransactionRepository.TryAddAsync did. The two duplicates need opposite handling, so they are
+// What ITransactionRepository.InsertAsync did. The two duplicates need opposite handling, so they are
 // kept apart: a repeated Idempotency-Key is a replay, while a repeated invoiceNo is an unlucky draw.
 public enum TransactionInsertResult
 {

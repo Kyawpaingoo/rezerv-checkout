@@ -1,4 +1,4 @@
-using Application.Abstractions;
+using Application.Abstractions.IServices;
 using Application.Payments;
 
 namespace Tests.Checkout;

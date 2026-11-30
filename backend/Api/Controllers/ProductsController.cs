@@ -1,3 +1,4 @@
+using Application.Abstractions.IServices;
 using Application.Products;
 using Microsoft.AspNetCore.Mvc;
 
@@ -5,14 +6,21 @@ namespace Api.Controllers;
 
 [ApiController]
 [Route("api/products")]
-public class ProductsController(ProductService productService) : ControllerBase
+public class ProductsController : ControllerBase
 {
+    private readonly IProductService _productService;
+
+    public ProductsController(IProductService productService)
+    {
+        _productService = productService;
+    }
+
     /// <summary>Lists all products (seeded data), ordered by id.</summary>
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK, "application/json")]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken)
     {
-        var products = await productService.GetAllAsync(cancellationToken);
+        var products = await _productService.GetAllAsync(cancellationToken);
         return Ok(products);
     }
 
@@ -22,7 +30,7 @@ public class ProductsController(ProductService productService) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     public async Task<IActionResult> GetById(int id, CancellationToken cancellationToken)
     {
-        var product = await productService.GetByIdAsync(id, cancellationToken);
+        var product = await _productService.GetByIdAsync(id, cancellationToken);
         if (product is null)
         {
             return Problem(

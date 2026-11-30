@@ -1,3 +1,4 @@
+using Application.Abstractions.IServices;
 using Application.Checkout;
 using Application.CustomerCards;
 using Application.Customers;
@@ -14,15 +15,15 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        services.AddScoped<CustomerService>();
-        services.AddScoped<ProductService>();
-        services.AddScoped<CustomerCardService>();
-        services.AddScoped<CheckoutService>();
-        services.AddScoped<SavedCardPayment>();
-        services.AddScoped<PaymentResultRecorder>();
-        services.AddScoped<PaymentInquiryService>();
-        services.AddScoped<PaymentNotificationService>();
-        services.AddScoped<TransactionService>();
+        services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<ICustomerCardService, CustomerCardService>();
+        services.AddScoped<ICheckoutService, CheckoutService>();
+        services.AddScoped<ISavedCardPayment, SavedCardPayment>();
+        services.AddScoped<IPaymentResultRecorder, PaymentResultRecorder>();
+        services.AddScoped<IPaymentInquiryService, PaymentInquiryService>();
+        services.AddScoped<IPaymentNotificationService, PaymentNotificationService>();
+        services.AddScoped<ITransactionService, TransactionService>();
 
         // TryAdd: a test host can register its own fixed clock first.
         services.TryAddSingleton(TimeProvider.System);

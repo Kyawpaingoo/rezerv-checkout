@@ -1,4 +1,5 @@
-using Application.Abstractions;
+using Application.Abstractions.IRepository;
+using Application.Abstractions.IServices;
 using Infra.HealthChecks;
 using Infra.Payments.TwoC2P;
 using Infra.Persistence;
@@ -66,6 +67,14 @@ public static class DependencyInjection
         return services;
     }
 
+    public static async Task MigrateDatabaseAsync(this IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CheckoutDbContext>();
+        await db.Database.MigrateAsync();
+    }
+
+    #region Private Methods
     private static void AddTwoC2PPaymentGateway(this IServiceCollection services, IConfiguration configuration)
     {
         // ValidateOnStart: a missing merchant ID or secret stops the API at startup,
@@ -90,11 +99,5 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
         });
     }
-
-    public static async Task MigrateDatabaseAsync(this IServiceProvider services)
-    {
-        using var scope = services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<CheckoutDbContext>();
-        await db.Database.MigrateAsync();
-    }
+    #endregion
 }

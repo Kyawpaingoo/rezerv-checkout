@@ -1,4 +1,4 @@
-using Application.Abstractions;
+using Application.Abstractions.IServices;
 using Infra.Payments.TwoC2P;
 using Infra.Persistence;
 using Microsoft.AspNetCore.Hosting;

@@ -7,8 +7,7 @@ namespace Api.ErrorHandling;
 
 // Turns the exceptions Application throws on purpose into RFC 7807 problem details with a fitting
 // status code. Any other exception returns false, so UseExceptionHandler writes its generic 500.
-public sealed class ApplicationExceptionHandler(
-    IProblemDetailsService problemDetailsService, ILogger<ApplicationExceptionHandler> logger) : IExceptionHandler
+public sealed class ApplicationExceptionHandler : IExceptionHandler
 {
     // The exception message describes our integration (HTTP status, timeout), not something the
     // client can act on, so the response gets this fixed text instead.
@@ -17,6 +16,16 @@ public sealed class ApplicationExceptionHandler(
 
     // The exception message describes our JWT checks; the sender only needs to know it was rejected.
     private const string InvalidNotificationDetail = "The notification could not be verified.";
+
+    private readonly IProblemDetailsService _problemDetailsService;
+    private readonly ILogger<ApplicationExceptionHandler> _logger;
+
+    public ApplicationExceptionHandler(
+        IProblemDetailsService problemDetailsService, ILogger<ApplicationExceptionHandler> logger)
+    {
+        _problemDetailsService = problemDetailsService;
+        _logger = logger;
+    }
 
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
@@ -31,7 +40,7 @@ public sealed class ApplicationExceptionHandler(
         Log(exception);
 
         httpContext.Response.StatusCode = problem.Status!.Value;
-        return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+        return await _problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {
             HttpContext = httpContext,
             ProblemDetails = problem,
@@ -39,6 +48,7 @@ public sealed class ApplicationExceptionHandler(
         });
     }
 
+    #region Private Methods
     private static ProblemDetails? ToProblemDetails(Exception exception) => exception switch
     {
         CheckoutValidationException => new ProblemDetails
@@ -72,18 +82,19 @@ public sealed class ApplicationExceptionHandler(
     {
         if (exception is PaymentGatewayException)
         {
-            logger.LogError(exception, "Payment provider call failed");
+            _logger.LogError(exception, "Payment provider call failed");
             return;
         }
 
         if (exception is PaymentNotificationException)
         {
             // A forgery attempt or a wrong secret key: worth a warning with the cause.
-            logger.LogWarning(exception, "Rejected payment notification");
+            _logger.LogWarning(exception, "Rejected payment notification");
             return;
         }
 
         // A client error, not a fault in the API: no stack trace needed.
-        logger.LogInformation("Request rejected ({ExceptionType}): {Reason}", exception.GetType().Name, exception.Message);
+        _logger.LogInformation("Request rejected ({ExceptionType}): {Reason}", exception.GetType().Name, exception.Message);
     }
+    #endregion
 }

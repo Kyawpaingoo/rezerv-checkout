@@ -1,14 +1,14 @@
 using Domain.Entities;
 
-namespace Application.Abstractions;
+namespace Application.Abstractions.IRepository;
 
 public interface ICustomerCardRepository
 {
     // Returns false when the customer already has this token (unique index), so a repeated
     // notification never saves the same card twice.
-    Task<bool> AddAsync(CustomerCard card, CancellationToken ct);
+    Task<bool> InsertAsync(CustomerCard card, CancellationToken ct);
 
-    // The id of the customer's card with this token, or null. Used when AddAsync returned false, to
+    // The id of the customer's card with this token, or null. Used when InsertAsync returned false, to
     // find the card that an earlier notification (or an earlier payment with the same card) saved.
     Task<int?> GetIdByTokenAsync(int customerId, string customerToken, CancellationToken ct);
 

@@ -94,7 +94,7 @@ public class PaymentNotificationServiceTests
     public async Task Success_WithATokenTheCustomerAlreadySaved_LinksTheExistingCard()
     {
         // The same card saved by an earlier payment, or an earlier copy that crashed before linking.
-        await cards.AddAsync(new CustomerCard
+        await cards.InsertAsync(new CustomerCard
         {
             CustomerId = CustomerId, CustomerToken = CustomerToken, MaskedCardNo = MaskedCardNo, CreatedAt = Now.UtcDateTime,
         }, CancellationToken.None);
@@ -127,7 +127,7 @@ public class PaymentNotificationServiceTests
     [Fact]
     public async Task Success_ForASavedCardPayment_WithTheSameToken_SavesNoCard()
     {
-        await cards.AddAsync(new CustomerCard
+        await cards.InsertAsync(new CustomerCard
         {
             CustomerId = CustomerId, CustomerToken = CustomerToken, MaskedCardNo = MaskedCardNo, CreatedAt = Now.UtcDateTime,
         }, CancellationToken.None);
