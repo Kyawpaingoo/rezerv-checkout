@@ -2,11 +2,12 @@ using Application.Transactions;
 
 namespace Application.Abstractions.IServices;
 
+// Reads and refreshes transactions.
 public interface ITransactionService
 {
-    // Returns null when the invoice doesn't exist.
+    // Gets a transaction by invoice number, or null.
     Task<TransactionResponse?> GetByInvoiceNoAsync(string invoiceNo, CancellationToken ct);
 
-    // Runs Payment Inquiry for a Pending payment, then returns its status. Null when the invoice doesn't exist.
+    // Refreshes a Pending payment via Payment Inquiry, then returns it.
     Task<TransactionResponse?> InquireAsync(string invoiceNo, CancellationToken ct);
 }

@@ -1,23 +1,23 @@
 namespace Application.Payments;
 
-// The provider-neutral contract of IPaymentGateway, in the order checkout uses it:
-// Payment Token, then (saved card only) Do Payment, then the result from a notification or Inquiry.
+// Provider-neutral request and result types used by IPaymentGateway.
 
 // ---- Payment Token ----
 
+// How the payment session should be set up.
 public enum PaymentSessionMode
 {
-    // OneTime product with a new payment method: hosted page shows every method.
+    // Hosted page with every payment method.
     AnyMethod,
 
-    // Recurring product with a new payment method: hosted page shows cards only, with the save-card option.
+    // Hosted page with cards only and the save-card option.
     CardWithSaveOption,
 
-    // Pay with a card the customer saved before: no hosted page.
+    // Charge a saved card without a hosted page.
     SavedCard
 }
 
-// SavedCardToken is the provider's customer token and is required when Mode is SavedCard.
+// Request for a payment session (Payment Token).
 public record PaymentSessionRequest(
     string InvoiceNo,
     string Description,
@@ -26,7 +26,7 @@ public record PaymentSessionRequest(
     PaymentSessionMode Mode,
     string? SavedCardToken);
 
-// RedirectUrl is the hosted payment page. RespCode and RespDesc are saved on the transaction.
+// Result of creating a payment session.
 public record PaymentSessionResult(
     bool IsSuccess,
     string? PaymentToken,
@@ -36,15 +36,13 @@ public record PaymentSessionResult(
 
 // ---- Saved card (Do Payment) ----
 
-// PaymentToken comes from the Payment Token call made for this invoice; SavedCardToken is the
-// provider's customer token of the card the customer picked.
+// Request to charge a saved card (Do Payment).
 public record SavedCardPaymentRequest(
     string InvoiceNo,
     string PaymentToken,
     string SavedCardToken);
 
-// The provider's first answer to charging a saved card. It never says the payment succeeded:
-// RedirectUrl set means the bank wants 3-D Secure first; otherwise ask Payment Inquiry for the outcome.
+// First answer to a saved-card charge; RedirectUrl is set when 3-D Secure is needed.
 public record SavedCardPaymentResult(
     string RespCode,
     string RespDesc,
@@ -52,8 +50,7 @@ public record SavedCardPaymentResult(
 
 // ---- Payment result (backend notification or Payment Inquiry) ----
 
-// How the provider says a payment ended. Pending is a real answer, not a failure: the bank may still
-// be processing, and marking it Failed would block the Succeeded that arrives later.
+// Final or pending outcome reported by the provider.
 public enum PaymentOutcome
 {
     Succeeded,
@@ -61,8 +58,7 @@ public enum PaymentOutcome
     Pending
 }
 
-// The provider's verified report of how a payment ended. Both the backend notification and
-// Payment Inquiry (saved card) produce it, so one recorder handles both.
+// Verified payment result from a notification or Payment Inquiry.
 public record PaymentResult(
     string InvoiceNo,
     decimal Amount,

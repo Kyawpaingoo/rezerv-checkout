@@ -11,8 +11,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Application;
 
+// Registers Application services.
 public static class DependencyInjection
 {
+    // Adds Application services to the container.
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<ICustomerService, CustomerService>();
@@ -25,7 +27,7 @@ public static class DependencyInjection
         services.AddScoped<IPaymentNotificationService, PaymentNotificationService>();
         services.AddScoped<ITransactionService, TransactionService>();
 
-        // TryAdd: a test host can register its own fixed clock first.
+        // TryAdd lets tests register their own clock.
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<InvoiceNumberGenerator>();
 

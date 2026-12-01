@@ -2,8 +2,9 @@ using Domain.Entities;
 
 namespace Application.Abstractions.IServices;
 
+// Confirms Pending payments with the provider.
 public interface IPaymentInquiryService
 {
-    // Asks the provider about a Pending payment and records the answer; does nothing for a final one.
+    // Checks a Pending payment with the provider and records the answer.
     Task ConfirmAsync(Transaction transaction, CancellationToken ct);
 }

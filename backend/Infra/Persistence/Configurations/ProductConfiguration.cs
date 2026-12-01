@@ -5,8 +5,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infra.Persistence.Configurations;
 
+// EF Core mapping for the product table.
 public class ProductConfiguration : IEntityTypeConfiguration<Product>
 {
+    // Configures columns and seed data.
     public void Configure(EntityTypeBuilder<Product> builder)
     {
         builder.ToTable("product");
@@ -21,6 +23,7 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
             .HasConversion<string>()
             .HasColumnType("enum('OneTime','Recurring')");
 
+        // Seed products.
         builder.HasData(
             new Product
             {

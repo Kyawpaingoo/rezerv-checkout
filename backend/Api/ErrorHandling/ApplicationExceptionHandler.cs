@@ -5,16 +5,14 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Api.ErrorHandling;
 
-// Turns the exceptions Application throws on purpose into RFC 7807 problem details with a fitting
-// status code. Any other exception returns false, so UseExceptionHandler writes its generic 500.
+// Maps known Application exceptions to problem details responses.
 public sealed class ApplicationExceptionHandler : IExceptionHandler
 {
-    // The exception message describes our integration (HTTP status, timeout), not something the
-    // client can act on, so the response gets this fixed text instead.
+    // Fixed text so internal gateway errors are not exposed.
     private const string PaymentProviderUnavailableDetail =
         "The payment provider could not be reached. Please try again later.";
 
-    // The exception message describes our JWT checks; the sender only needs to know it was rejected.
+    // Fixed text so JWT check details are not exposed.
     private const string InvalidNotificationDetail = "The notification could not be verified.";
 
     private readonly IProblemDetailsService _problemDetailsService;
@@ -27,6 +25,7 @@ public sealed class ApplicationExceptionHandler : IExceptionHandler
         _logger = logger;
     }
 
+    // Writes a problem details response for known exceptions.
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
@@ -36,7 +35,7 @@ public sealed class ApplicationExceptionHandler : IExceptionHandler
             return false;
         }
 
-        // When a handler returns true, ASP.NET Core no longer logs the exception, so log it here.
+        // Handled exceptions are not logged by ASP.NET Core, so log here.
         Log(exception);
 
         httpContext.Response.StatusCode = problem.Status!.Value;
@@ -49,6 +48,7 @@ public sealed class ApplicationExceptionHandler : IExceptionHandler
     }
 
     #region Private Methods
+    // Maps an exception to problem details, or null if unknown.
     private static ProblemDetails? ToProblemDetails(Exception exception) => exception switch
     {
         CheckoutValidationException => new ProblemDetails
@@ -78,6 +78,7 @@ public sealed class ApplicationExceptionHandler : IExceptionHandler
         _ => null,
     };
 
+    // Logs the exception at a level that fits its type.
     private void Log(Exception exception)
     {
         if (exception is PaymentGatewayException)
@@ -88,12 +89,12 @@ public sealed class ApplicationExceptionHandler : IExceptionHandler
 
         if (exception is PaymentNotificationException)
         {
-            // A forgery attempt or a wrong secret key: worth a warning with the cause.
+            // Possible forgery or wrong secret key.
             _logger.LogWarning(exception, "Rejected payment notification");
             return;
         }
 
-        // A client error, not a fault in the API: no stack trace needed.
+        // Client error: no stack trace needed.
         _logger.LogInformation("Request rejected ({ExceptionType}): {Reason}", exception.GetType().Name, exception.Message);
     }
     #endregion

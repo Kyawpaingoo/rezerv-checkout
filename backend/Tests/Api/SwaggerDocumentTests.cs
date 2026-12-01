@@ -6,10 +6,10 @@ using Tests.Checkout;
 
 namespace Tests.Api;
 
-// The brief asks for Swagger with request/response examples, including the Idempotency-Key header.
-// Reads the generated OpenAPI document directly (Swagger UI is only served in Development). Needs Docker.
+// Checks the generated OpenAPI document has the expected examples (needs Docker).
 public class SwaggerDocumentTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
 {
+    // Idempotency-Key header is documented with an example.
     [Fact]
     public async Task Checkout_DocumentsTheIdempotencyKeyHeaderWithAnExample()
     {
@@ -25,6 +25,7 @@ public class SwaggerDocumentTests(CheckoutApiFixture fixture) : IClassFixture<Ch
         Assert.False(string.IsNullOrWhiteSpace(header.GetProperty("description").GetString()));
     }
 
+    // Checkout bodies have examples.
     [Theory]
     [InlineData("CheckoutRequest", "customerId")]
     [InlineData("CheckoutRequest", "productId")]
@@ -41,11 +42,11 @@ public class SwaggerDocumentTests(CheckoutApiFixture fixture) : IClassFixture<Ch
         Assert.NotEqual(JsonValueKind.Null, example.ValueKind);
     }
 
+    // Status enum lists every value.
     [Fact]
     public async Task CheckoutResponseStatus_ListsEveryStatus()
     {
-        // An enum is a $ref, and OpenAPI 3.0 ignores an example placed next to a $ref. Swagger UI
-        // builds the example from the enum's values instead.
+        // Enums are $refs, so check the enum values instead of an example.
         var document = await GetDocumentAsync();
 
         var status = Schema(document, "CheckoutResponse").GetProperty("properties").GetProperty("status");
@@ -56,9 +57,11 @@ public class SwaggerDocumentTests(CheckoutApiFixture fixture) : IClassFixture<Ch
         Assert.Equal(["Pending", "Succeeded", "Failed"], values);
     }
 
+    // Gets a schema by name.
     private static JsonElement Schema(JsonElement document, string name) =>
         document.GetProperty("components").GetProperty("schemas").GetProperty(name);
 
+    // Generates the OpenAPI document as JSON.
     private async Task<JsonElement> GetDocumentAsync()
     {
         await using var api = fixture.CreateApi(new FakePaymentGateway());

@@ -5,7 +5,7 @@ using StackExchange.Redis;
 
 namespace Infra.Redis;
 
-// Cache failures never fail a request: a Redis error counts as a miss and the caller reads MySQL.
+// Redis cache; errors are treated as cache misses.
 internal sealed class RedisCacheService : ICacheService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -19,6 +19,7 @@ internal sealed class RedisCacheService : ICacheService
         _logger = logger;
     }
 
+    // Reads a JSON value, or null on miss or error.
     public async Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken) where T : class
     {
         try
@@ -33,12 +34,13 @@ internal sealed class RedisCacheService : ICacheService
         }
         catch (JsonException ex)
         {
-            // E.g. written by an older version of the response before a field was added: reload it.
+            // Unreadable (e.g. old format): treat as a miss.
             _logger.LogWarning(ex, "Cached value for {CacheKey} could not be read, cache miss", key);
             return null;
         }
     }
 
+    // Writes a JSON value with a TTL.
     public async Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken cancellationToken) where T : class
     {
         try
@@ -52,6 +54,7 @@ internal sealed class RedisCacheService : ICacheService
         }
     }
 
+    // Deletes a key.
     public async Task RemoveAsync(string key, CancellationToken ct)
     {
         try

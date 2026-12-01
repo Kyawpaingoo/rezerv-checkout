@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace Tests.Payments.TwoC2P;
 
+// Unit tests for TwoC2PPaymentGateway with a stub HTTP handler.
 public class TwoC2PPaymentGatewayTests
 {
     private const string InvoiceNo = "INV20261128000001";
@@ -24,6 +25,7 @@ public class TwoC2PPaymentGatewayTests
 
     private readonly TwoC2PJwt jwt = new(Options.Create(Settings));
 
+    // AnyMethod sends no channel restriction.
     [Fact]
     public async Task AnyMethod_SendsTheCommonFieldsAndNoChannelRestriction()
     {
@@ -45,6 +47,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.False(sent.TryGetProperty("customerToken", out _));
     }
 
+    // CardWithSaveOption asks for cards and tokenize.
     [Fact]
     public async Task CardWithSaveOption_RestrictsToCardsAndAsksToTokenize()
     {
@@ -58,6 +61,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.False(sent.TryGetProperty("customerToken", out _));
     }
 
+    // SavedCard sends the token without 3DS.
     [Fact]
     public async Task SavedCard_SendsTheCustomerTokenWithout3DS()
     {
@@ -74,6 +78,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.False(sent.TryGetProperty("tokenize", out _));
     }
 
+    // SavedCard without a token throws.
     [Fact]
     public async Task SavedCard_WithoutAToken_ThrowsBeforeCalling2C2P()
     {
@@ -84,6 +89,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Null(handler.LastRequestUri);
     }
 
+    // Signed success returns token and URL.
     [Fact]
     public async Task SignedSuccessResponse_ReturnsTheTokenAndRedirectUrl()
     {
@@ -98,6 +104,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal("2C2P", gateway.ProviderName);
     }
 
+    // Signed rejection returns a failed result.
     [Fact]
     public async Task SignedRejection_ReturnsAFailedResult()
     {
@@ -111,6 +118,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal("Amount is invalid", result.RespDesc);
     }
 
+    // Unsigned error returns a failed result.
     [Fact]
     public async Task UnsignedErrorResponse_ReturnsAFailedResult()
     {
@@ -123,6 +131,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal("Existing Invoice Number", result.RespDesc);
     }
 
+    // Wrong signing key throws.
     [Fact]
     public async Task PayloadSignedWithAnotherKey_Throws()
     {
@@ -134,6 +143,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.CreatePaymentSessionAsync(Request(PaymentSessionMode.AnyMethod), CancellationToken.None));
     }
 
+    // Server error throws.
     [Fact]
     public async Task ServerError_Throws()
     {
@@ -143,6 +153,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.CreatePaymentSessionAsync(Request(PaymentSessionMode.AnyMethod), CancellationToken.None));
     }
 
+    // Timeout throws.
     [Fact]
     public async Task Timeout_Throws()
     {
@@ -157,6 +168,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.CreatePaymentSessionAsync(Request(PaymentSessionMode.AnyMethod), CancellationToken.None));
     }
 
+    // Signed success notification is mapped.
     [Fact]
     public async Task ReadPaymentResult_SignedSuccess_MapsTheFields()
     {
@@ -175,6 +187,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal(SavedCardToken, result.CustomerToken);
     }
 
+    // Signed decline is not success.
     [Fact]
     public async Task ReadPaymentResult_SignedDecline_IsNotSuccess()
     {
@@ -187,6 +200,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal("4005", result.RespCode);
     }
 
+    // Wrong signing key is rejected.
     [Fact]
     public async Task ReadPaymentResult_SignedWithAnotherKey_IsRejected()
     {
@@ -198,6 +212,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.ReadPaymentResultAsync(forged, CancellationToken.None));
     }
 
+    // Garbage payload is rejected.
     [Theory]
     [InlineData("not-a-jwt")]
     [InlineData("")]
@@ -209,6 +224,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.ReadPaymentResultAsync(payload, CancellationToken.None));
     }
 
+    // Channel codes map to readable names.
     [Theory]
     [InlineData("MA", "Mastercard")]
     [InlineData("VI", "Visa")]
@@ -225,6 +241,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal(expected, gateway.GetPaymentMethodName(channelCode));
     }
 
+    // Missing fields are rejected.
     [Fact]
     public async Task ReadPaymentResult_MissingRequiredFields_IsRejected()
     {
@@ -235,6 +252,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.ReadPaymentResultAsync(payload, CancellationToken.None));
     }
 
+    // Do Payment sends plain JSON with the token.
     [Fact]
     public async Task PaySavedCard_SendsPlainJsonWithTheTokenAndCardChannel()
     {
@@ -251,6 +269,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal(SavedCardToken, payment.GetProperty("data").GetProperty("customerToken").GetString());
     }
 
+    // Completed Do Payment has no redirect.
     [Fact]
     public async Task PaySavedCard_Completed_HasNoRedirect()
     {
@@ -262,6 +281,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Null(result.RedirectUrl);
     }
 
+    // Redirect returns the 3-D Secure URL.
     [Fact]
     public async Task PaySavedCard_RedirectRequired_ReturnsThe3DSecureUrl()
     {
@@ -273,6 +293,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal(threeDSecureUrl, result.RedirectUrl);
     }
 
+    // Redirect without https URL throws.
     [Theory]
     [InlineData(null)]
     [InlineData("not a url")]
@@ -285,6 +306,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.PaySavedCardAsync(SavedCardRequest(), CancellationToken.None));
     }
 
+    // Do Payment server error throws.
     [Fact]
     public async Task PaySavedCard_ServerError_Throws()
     {
@@ -294,6 +316,7 @@ public class TwoC2PPaymentGatewayTests
             () => gateway.PaySavedCardAsync(SavedCardRequest(), CancellationToken.None));
     }
 
+    // Inquiry sends a signed request.
     [Fact]
     public async Task Inquire_SendsASignedRequestForTheInvoice()
     {
@@ -307,6 +330,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal(InvoiceNo, sent.GetProperty("invoiceNo").GetString());
     }
 
+    // Inquiry result codes map to outcomes.
     [Theory]
     [InlineData("0000", PaymentOutcome.Succeeded)]
     [InlineData("0001", PaymentOutcome.Pending)]
@@ -323,6 +347,7 @@ public class TwoC2PPaymentGatewayTests
         Assert.Equal("411111XXXXXX1111", result.MaskedCardNo);
     }
 
+    // Inquiry with wrong key throws.
     [Fact]
     public async Task Inquire_SignedWithAnotherKey_Throws()
     {
@@ -333,6 +358,7 @@ public class TwoC2PPaymentGatewayTests
         await Assert.ThrowsAsync<PaymentGatewayException>(() => gateway.InquireAsync(InvoiceNo, CancellationToken.None));
     }
 
+    // Unsigned Inquiry error throws.
     [Fact]
     public async Task Inquire_UnsignedError_Throws()
     {
@@ -341,6 +367,7 @@ public class TwoC2PPaymentGatewayTests
         await Assert.ThrowsAsync<PaymentGatewayException>(() => gateway.InquireAsync(InvoiceNo, CancellationToken.None));
     }
 
+    // Inquiry result without amount throws.
     [Fact]
     public async Task Inquire_ResultWithoutAmount_Throws()
     {
@@ -350,11 +377,14 @@ public class TwoC2PPaymentGatewayTests
         await Assert.ThrowsAsync<PaymentGatewayException>(() => gateway.InquireAsync(InvoiceNo, CancellationToken.None));
     }
 
+    // Builds a Do Payment request.
     private static SavedCardPaymentRequest SavedCardRequest() => new(InvoiceNo, "payment-token-abc", SavedCardToken);
 
+    // Builds a Do Payment response.
     private static HttpResponseMessage DoPaymentResponse(string respCode, string? data) =>
         JsonResponse(JsonSerializer.Serialize(new { channelCode = "CC", invoiceNo = InvoiceNo, data, respCode, respDesc = "desc" }));
 
+    // Builds a notification payload.
     private static PaymentResultPayload NotificationPayload(string respCode) => new()
     {
         InvoiceNo = InvoiceNo,
@@ -368,28 +398,32 @@ public class TwoC2PPaymentGatewayTests
         RespDesc = "Transaction is successful.",
     };
 
+    // Builds a payment session request.
     private static PaymentSessionRequest Request(PaymentSessionMode mode, string? savedCardToken = null) =>
         new(InvoiceNo, "Monthly Membership", 49.90m, "SGD", mode, savedCardToken);
 
+    // Creates a gateway with a stub response.
     private (TwoC2PPaymentGateway Gateway, StubHttpMessageHandler Handler) CreateGateway(Func<HttpResponseMessage> respond)
     {
         var handler = new StubHttpMessageHandler(_ => Task.FromResult(respond()));
         return (CreateGateway(handler, TimeSpan.FromSeconds(5)), handler);
     }
 
+    // Creates a gateway with the given handler and timeout.
     private TwoC2PPaymentGateway CreateGateway(StubHttpMessageHandler handler, TimeSpan timeout)
     {
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri(Settings.BaseUrl), Timeout = timeout };
         return new TwoC2PPaymentGateway(httpClient, jwt, Options.Create(Settings), NullLogger<TwoC2PPaymentGateway>.Instance);
     }
 
-    // The request body is { "payload": "<JWT>" }; verify and decode the JWT the gateway signed.
+    // Verifies and decodes the JWT the gateway sent.
     private async Task<JsonElement> ReadSentPayloadAsync(StubHttpMessageHandler handler)
     {
         var envelope = JsonDocument.Parse(handler.LastRequestBody).RootElement;
         return await jwt.ReadAsync<JsonElement>(envelope.GetProperty("payload").GetString()!);
     }
 
+    // Builds a signed success response.
     private HttpResponseMessage SignedSuccessResponse() => SignedResponse(new PaymentTokenResponse
     {
         WebPaymentUrl = "https://sandbox-pgw-ui.2c2p.com/payment/4.3/#/token/abc",
@@ -398,9 +432,11 @@ public class TwoC2PPaymentGatewayTests
         RespDesc = "Success"
     });
 
+    // Builds a signed JSON response.
     private HttpResponseMessage SignedResponse<T>(T response) =>
         JsonResponse(JsonSerializer.Serialize(new { payload = jwt.Sign(response) }));
 
+    // Builds a plain JSON response.
     private static HttpResponseMessage JsonResponse(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 }

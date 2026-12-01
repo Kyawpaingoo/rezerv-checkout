@@ -10,8 +10,7 @@ using Tests.Checkout;
 
 namespace Tests.Notifications;
 
-// POST /api/payments/2c2p/notification through the real pipeline, including the real 2C2P signature
-// check (with a fake secret), MySQL and Redis. Needs Docker.
+// API tests for the 2C2P notification endpoint with real signature checks (needs Docker).
 public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
 {
     private const string NotificationPath = "/api/payments/2c2p/notification";
@@ -22,6 +21,7 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
     private const int SeededRecurringProductId = 3;
     private const decimal RecurringPrice = 120.00m;
 
+    // Parallel success notifications apply once.
     [Fact]
     public async Task SignedSuccess_SentInParallel_MarksSucceededAndSavesTheCardOnce()
     {
@@ -51,6 +51,7 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         Assert.Contains(cards.EnumerateArray(), c => c.GetProperty("id").GetInt32() == card.Id);
     }
 
+    // Signed decline marks failed.
     [Fact]
     public async Task SignedDecline_MarksFailedWithTheReasonAndSavesNoCard()
     {
@@ -70,6 +71,7 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         Assert.False(await db.CustomerCards.AnyAsync(c => c.CustomerToken == token));
     }
 
+    // Forged signature returns 400.
     [Fact]
     public async Task ForgedSignature_Returns400AndChangesNothing()
     {
@@ -87,6 +89,7 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         Assert.Equal(TransactionStatus.Pending, (await GetTransactionAsync(transaction.Id)).Status);
     }
 
+    // Unknown invoice returns 200.
     [Fact]
     public async Task UnknownInvoice_Returns200SoTheProviderStopsRetrying()
     {
@@ -98,10 +101,11 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    // Builds a signed notification payload.
     private string SignedNotification(string invoiceNo, string respCode, string? customerToken) =>
         fixture.SignAs2C2P(NotificationPayload(invoiceNo, respCode, customerToken));
 
-    // Field names as in 2C2P's "Payment Response Back End Parameters".
+    // Notification payload using 2C2P field names.
     private static object NotificationPayload(string invoiceNo, string respCode, string? customerToken) => new
     {
         merchantID = "TEST_MERCHANT",
@@ -116,10 +120,11 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         respDesc = respCode == "0000" ? "Transaction is successful." : "Insufficient funds",
     };
 
+    // Posts a notification.
     private static Task<HttpResponseMessage> PostNotificationAsync(HttpClient client, string payload) =>
         client.PostAsJsonAsync(NotificationPath, new { payload });
 
-    // Call after the API host has started: it creates the schema on startup.
+    // Inserts a Pending transaction (call after the API host starts).
     private async Task<Transaction> SeedPendingTransactionAsync()
     {
         var unique = Guid.NewGuid().ToString("N");
@@ -142,6 +147,7 @@ public class PaymentNotificationApiTests(CheckoutApiFixture fixture) : IClassFix
         return transaction;
     }
 
+    // Loads a transaction by id.
     private async Task<Transaction> GetTransactionAsync(long id)
     {
         await using var db = fixture.CreateDbContext();

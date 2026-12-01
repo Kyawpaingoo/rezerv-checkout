@@ -7,10 +7,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Application.Checkout;
 
+// Validates a checkout, saves a Pending transaction and starts the 2C2P payment.
 public class CheckoutService : ICheckoutService
 {
-    // Longer than the slowest checkout: a saved card makes three 2C2P calls in a row (Payment Token,
-    // Do Payment, Payment Inquiry), each with a 30 s HttpClient timeout.
+    // Longer than the slowest checkout (three 2C2P calls for a saved card).
     private static readonly TimeSpan LockDuration = TimeSpan.FromSeconds(120);
     private const int MaxInvoiceNumberAttempts = 3;
     private const string GatewayErrorCode = "GW_ERROR";
@@ -51,6 +51,7 @@ public class CheckoutService : ICheckoutService
         _logger = logger;
     }
 
+    // Runs a checkout once per idempotency key.
     public async Task<CheckoutResponse> CheckoutAsync(CheckoutRequest request, string idempotencyKey, CancellationToken ct)
     {
         EnsureValidKey(idempotencyKey);
@@ -81,7 +82,7 @@ public class CheckoutService : ICheckoutService
         var transaction = await InsertPendingTransactionAsync(order, idempotencyKey, ct);
         if (transaction is null)
         {
-            // Only possible when the Redis lock didn't hold (Redis down or lock expired): the unique index picked the winner.
+            // Lock did not hold; the unique index picked the winner.
             _logger.LogWarning("Idempotency-Key {IdempotencyKey} was inserted by another request; the lock did not hold",
                 idempotencyKey);
             var existingTransaction = await _transactionRepository.GetByIdempotencyKeyAsync(idempotencyKey, ct);
@@ -97,6 +98,7 @@ public class CheckoutService : ICheckoutService
     }
 
     #region Private Methods
+    // Throws if the idempotency key is not a UUID.
     private static void EnsureValidKey(string idempotencyKey)
     {
         if (!Guid.TryParse(idempotencyKey, out _))
@@ -105,11 +107,10 @@ public class CheckoutService : ICheckoutService
         }
     }
 
+    // Replays the response of an earlier checkout.
     private CheckoutResponse ReturnExistingCheckout(Transaction existing)
     {
-        // Checkout saves the payment token once 2C2P has answered (with the hosted-page URL, or after
-        // Do Payment for a saved card). Until then the original response isn't known yet. A saved-card
-        // payment can end Pending without any redirect, so the token is the marker, not RedirectUrl.
+        // No payment token yet means the first request has not finished.
         if (existing.Status == TransactionStatus.Pending && existing.PaymentToken is null)
         {
             throw new CheckoutInProgressException();
@@ -121,6 +122,7 @@ public class CheckoutService : ICheckoutService
         return CheckoutResponse.From(existing);
     }
 
+    // Loads the customer, product and optional card, or throws.
     private async Task<CheckoutOrder> ValidateAsync(CheckoutRequest request, CancellationToken ct)
     {
         Customer? customer = await _customerRepository.GetByIdAsync(request.CustomerId, ct);
@@ -142,6 +144,7 @@ public class CheckoutService : ICheckoutService
         return new CheckoutOrder(customer, product, card);
     }
 
+    // Loads the requested saved card if it belongs to the customer.
     private async Task<CustomerCard?> GetSavedCardAsync(CheckoutRequest request, CancellationToken ct)
     {
         if (request.CustomerCardId is not int cardId)
@@ -159,9 +162,7 @@ public class CheckoutService : ICheckoutService
         return card;
     }
 
-    // Returns null when another request already inserted this Idempotency-Key. A clash on invoiceNo
-    // (two checkouts in the same second drawing the same random digits) is retried with a new number.
-    // That is safe because nothing has been sent to 2C2P yet.
+    // Inserts a Pending transaction, retrying on invoice clashes; null if the key already exists.
     private async Task<Transaction?> InsertPendingTransactionAsync(
         CheckoutOrder order, string idempotencyKey, CancellationToken ct)
     {
@@ -184,11 +185,12 @@ public class CheckoutService : ICheckoutService
                 transaction.InvoiceNo, attempt);
         }
 
-        // A million random numbers per second make this practically impossible; if it happens, it's a bug (500).
+        // Practically impossible; treat as a bug.
         throw new InvalidOperationException(
             $"No unique invoice number after {MaxInvoiceNumberAttempts} attempts.");
     }
 
+    // Builds a new Pending transaction.
     private Transaction NewPendingTransaction(CheckoutOrder order, string idempotencyKey) => new()
     {
         CustomerId = order.Customer.Id,
@@ -203,6 +205,7 @@ public class CheckoutService : ICheckoutService
         CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
     };
 
+    // Gets a 2C2P payment session and returns the checkout response.
     private async Task<CheckoutResponse> RequestPaymentSessionAsync(Transaction transaction, CheckoutOrder order)
     {
         var sessionRequest = new PaymentSessionRequest(
@@ -247,6 +250,7 @@ public class CheckoutService : ICheckoutService
         return new CheckoutResponse(transaction.InvoiceNo, TransactionStatus.Pending, result.RedirectUrl);
     }
 
+    // Picks the session mode from the product and card.
     private static PaymentSessionMode ChooseMode(Product product, CustomerCard? card)
     {
         if (card is not null)
@@ -262,6 +266,7 @@ public class CheckoutService : ICheckoutService
         };
     }
 
+    // Calls the gateway; marks the transaction failed if it errors.
     private async Task<PaymentSessionResult> CreatePaymentSessionAsync(long transactionId, PaymentSessionRequest request)
     {
         try
@@ -275,6 +280,7 @@ public class CheckoutService : ICheckoutService
         }
     }
 
+    // Marks the transaction failed with a gateway error.
     private Task MarkGatewayErrorAsync(long transactionId) =>
         _transactionRepository.MarkFailedIfPendingAsync(
             transactionId, GatewayErrorCode, GatewayErrorDescription, CancellationToken.None);

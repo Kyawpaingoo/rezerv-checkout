@@ -6,9 +6,10 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Tests.Payments.TwoC2P;
 
+// Unit tests for TwoC2PJwt.
 public class TwoC2PJwtTests
 {
-    // Public sample values from the 2C2P "JSON Web Tokens (JWT)" docs page, not our credentials.
+    // Public sample values from the 2C2P JWT docs.
     private const string DocsSampleSecretKey = "1F4EDB965BBB3094F791A83750FBDCDA3852131CB5218E21E4F42929A1975E60";
     private const string DocsSampleToken =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
@@ -17,10 +18,11 @@ public class TwoC2PJwtTests
 
     private const string TestSecretKey = "unit-test-secret-key-not-a-real-credential";
 
+    // Accepts the 2C2P docs sample token.
     [Fact]
     public async Task ReadAsync_AcceptsTheSampleTokenFromThe2C2PDocs()
     {
-        // Proves the secret key is used as plain text, the way 2C2P signs.
+        // The secret key is used as plain text.
         var jwt = CreateJwt(DocsSampleSecretKey);
 
         var payload = await jwt.ReadAsync<JsonElement>(DocsSampleToken);
@@ -29,6 +31,7 @@ public class TwoC2PJwtTests
         Assert.Equal("SGD", payload.GetProperty("currencyCode").GetString());
     }
 
+    // Sign then read round-trips.
     [Fact]
     public async Task SignThenRead_ReturnsTheOriginalPayload()
     {
@@ -41,6 +44,7 @@ public class TwoC2PJwtTests
         Assert.Equal(original, decoded);
     }
 
+    // Rejects a tampered payload.
     [Fact]
     public async Task ReadAsync_RejectsATokenWithAChangedPayload()
     {
@@ -53,6 +57,7 @@ public class TwoC2PJwtTests
         await Assert.ThrowsAsync<PaymentGatewayException>(() => jwt.ReadAsync<PaymentTokenResponse>(tampered));
     }
 
+    // Rejects a token signed with another key.
     [Fact]
     public async Task ReadAsync_RejectsATokenSignedWithAnotherKey()
     {
@@ -61,6 +66,7 @@ public class TwoC2PJwtTests
         await Assert.ThrowsAsync<PaymentGatewayException>(() => CreateJwt(TestSecretKey).ReadAsync<PaymentTokenResponse>(token));
     }
 
+    // Rejects an unsigned token.
     [Fact]
     public async Task ReadAsync_RejectsAnUnsignedToken()
     {
@@ -71,6 +77,7 @@ public class TwoC2PJwtTests
             () => CreateJwt(TestSecretKey).ReadAsync<PaymentTokenResponse>($"{header}.{payload}."));
     }
 
+    // Creates a TwoC2PJwt with the given secret.
     private static TwoC2PJwt CreateJwt(string secretKey) =>
         new(Options.Create(new TwoC2POptions { SecretKey = secretKey }));
 }

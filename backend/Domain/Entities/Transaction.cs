@@ -2,6 +2,7 @@ using Domain.Enums;
 
 namespace Domain.Entities;
 
+// A payment attempt and its result.
 public class Transaction
 {
     public long Id { get; set; }

@@ -3,6 +3,7 @@ using Application.Abstractions.IServices;
 
 namespace Application.Products;
 
+// Reads products, cached in Redis.
 public class ProductService : IProductService
 {
     private readonly IProductRepository _productRepository;
@@ -16,6 +17,7 @@ public class ProductService : IProductService
         _cache = cache;
     }
 
+    // Lists all products.
     public async Task<IReadOnlyList<ProductResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
         var cached = await _cache.GetAsync<IReadOnlyList<ProductResponse>>(LookupCache.AllProductsKey, cancellationToken);
@@ -31,6 +33,7 @@ public class ProductService : IProductService
         return response;
     }
 
+    // Gets a product by id, or null.
     public async Task<ProductResponse?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
         var cacheKey = LookupCache.ProductKey(id);

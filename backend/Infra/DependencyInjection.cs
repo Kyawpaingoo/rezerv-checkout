@@ -14,13 +14,15 @@ using StackExchange.Redis;
 
 namespace Infra;
 
+// Registers Infra services.
 public static class DependencyInjection
 {
     private const int RedisCommandTimeoutMilliseconds = 1000;
 
-    // HS256 needs a key of at least 256 bits (32 bytes); IdentityModel refuses to sign with less.
+    // HS256 needs a key of at least 32 bytes.
     private const int MinimumSecretKeyLength = 32;
 
+    // Adds database, Redis, payment gateway and health checks.
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("MySql")
@@ -37,15 +39,13 @@ public static class DependencyInjection
         var redisConnectionString = configuration.GetConnectionString("Redis")
             ?? throw new InvalidOperationException("ConnectionStrings:Redis is missing.");
 
-        // One shared multiplexer for the whole app. AbortOnConnectFail = false lets the API start
-        // (and keep reconnecting) while Redis is down: the MySQL unique index still guards idempotency.
+        // Shared Redis connection; the API still starts while Redis is down.
         services.AddSingleton<IConnectionMultiplexer>(_ =>
         {
             var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
             redisOptions.AbortOnConnectFail = false;
 
-            // Without these, a command waits up to 5 s for a reconnect, so every request would hang
-            // while Redis is down. Fail at once with no connection, and give a stuck Redis 1 s.
+            // Fail fast instead of hanging requests while Redis is down.
             redisOptions.BacklogPolicy = BacklogPolicy.FailFast;
             redisOptions.AsyncTimeout = RedisCommandTimeoutMilliseconds;
 
@@ -55,11 +55,10 @@ public static class DependencyInjection
         services.AddSingleton<IDistributedLock, RedisDistributedLock>();
         services.AddSingleton<ICacheService, RedisCacheService>();
 
-        // The only line to change to switch to another payment provider.
+        // Change this line to switch payment provider.
         services.AddTwoC2PPaymentGateway(configuration);
 
-        // MySQL down = Unhealthy (HTTP 503): no payment can be recorded.
-        // Redis down = Degraded (HTTP 200): checkout still works, the DB unique index is the guard.
+        // MySQL down is Unhealthy; Redis down is only Degraded.
         services.AddHealthChecks()
             .AddCheck<MySqlHealthCheck>("mysql", failureStatus: HealthStatus.Unhealthy)
             .AddCheck<RedisHealthCheck>("redis", failureStatus: HealthStatus.Degraded);
@@ -67,6 +66,7 @@ public static class DependencyInjection
         return services;
     }
 
+    // Applies pending EF Core migrations.
     public static async Task MigrateDatabaseAsync(this IServiceProvider services)
     {
         using var scope = services.CreateScope();
@@ -75,10 +75,10 @@ public static class DependencyInjection
     }
 
     #region Private Methods
+    // Registers the 2C2P gateway and its options.
     private static void AddTwoC2PPaymentGateway(this IServiceCollection services, IConfiguration configuration)
     {
-        // ValidateOnStart: a missing merchant ID or secret stops the API at startup,
-        // instead of failing on the first customer's payment.
+        // Validate settings at startup.
         services.AddOptions<TwoC2POptions>()
             .Bind(configuration.GetSection(TwoC2POptions.SectionName))
             .Validate(o => Uri.IsWellFormedUriString(o.BaseUrl, UriKind.Absolute) && o.BaseUrl.EndsWith('/'),

@@ -4,6 +4,7 @@ using System.Text;
 
 namespace Domain.Entities;
 
+// A customer who can make payments.
 public class Customer
 {
     public int Id { get; set; }

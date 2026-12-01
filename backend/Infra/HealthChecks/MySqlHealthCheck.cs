@@ -3,6 +3,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Infra.HealthChecks;
 
+// Health check that MySQL is reachable.
 internal sealed class MySqlHealthCheck : IHealthCheck
 {
     private readonly CheckoutDbContext _dbContext;
@@ -12,6 +13,7 @@ internal sealed class MySqlHealthCheck : IHealthCheck
         _dbContext = dbContext;
     }
 
+    // Reports whether the database can connect.
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         return await _dbContext.Database.CanConnectAsync(cancellationToken)

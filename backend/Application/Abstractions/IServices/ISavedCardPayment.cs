@@ -3,8 +3,9 @@ using Domain.Entities;
 
 namespace Application.Abstractions.IServices;
 
+// Pays with a customer's saved card.
 public interface ISavedCardPayment
 {
-    // Charges the saved card (Do Payment), then confirms the outcome with Payment Inquiry.
+    // Charges a saved card and confirms the outcome.
     Task<CheckoutResponse> PayAsync(Transaction transaction, string paymentToken, CustomerCard card);
 }

@@ -1,7 +1,8 @@
 namespace Application.Abstractions.IServices;
 
+// Handles provider backend notifications.
 public interface IPaymentNotificationService
 {
-    // Verifies the provider's signed backend notification and records the payment result.
+    // Verifies a backend notification and records the result.
     Task HandleAsync(string payload, CancellationToken ct);
 }

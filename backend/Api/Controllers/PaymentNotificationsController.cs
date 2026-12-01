@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Controllers;
 
+/// <summary>Endpoint for 2C2P backend notifications.</summary>
 [ApiController]
 [Route("api/payments/2c2p/notification")]
 public class PaymentNotificationsController : ControllerBase
@@ -15,11 +16,7 @@ public class PaymentNotificationsController : ControllerBase
         _notificationService = notificationService;
     }
 
-    /// <summary>2C2P backend notification (backendReturnUrl). Verifies the signed payload and records the payment result.</summary>
-    /// <remarks>
-    /// Returns 200 for every verified notification, including duplicates and unknown invoices, so 2C2P
-    /// stops retrying. Only a payload whose signature fails is rejected (400).
-    /// </remarks>
+    /// <summary>Receives the 2C2P backend notification and records the payment result.</summary>
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]

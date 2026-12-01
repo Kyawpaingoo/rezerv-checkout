@@ -3,6 +3,7 @@ using Application.Abstractions.IServices;
 
 namespace Application.Transactions;
 
+// Reads transactions for the result page.
 public class TransactionService : ITransactionService
 {
     private readonly ITransactionRepository _transactionRepository;
@@ -22,8 +23,7 @@ public class TransactionService : ITransactionService
         _inquiryService = inquiryService;
     }
 
-    // Returns null when the invoice doesn't exist. Reads MySQL every time: the result page polls this
-    // while the payment is Pending, so a cached status would hide the notification's update.
+    // Gets a transaction by invoice number (never cached), or null.
     public async Task<TransactionResponse?> GetByInvoiceNoAsync(string invoiceNo, CancellationToken ct)
     {
         var transaction = await _transactionRepository.GetByInvoiceNoAsync(invoiceNo, ct);
@@ -32,11 +32,11 @@ public class TransactionService : ITransactionService
             return null;
         }
 
-        // The foreign key guarantees the product exists, so a missing one is a data bug (500).
+        // Product must exist (foreign key).
         var product = await _productRepository.GetByIdAsync(transaction.ProductId, ct)
             ?? throw new InvalidOperationException($"Product {transaction.ProductId} of {invoiceNo} is missing.");
 
-        // The channel code is the provider's own (e.g. 2C2P's MA), so the provider names it.
+        // Ask the provider for a readable channel name.
         var paymentMethod = transaction.PaymentChannel is null
             ? null
             : _paymentGateway.GetPaymentMethodName(transaction.PaymentChannel);
@@ -44,8 +44,7 @@ public class TransactionService : ITransactionService
         return TransactionResponse.From(transaction, product, paymentMethod);
     }
 
-    // Asks Payment Inquiry about a Pending payment (see PaymentInquiryService for what it may change),
-    // then returns the fresh status. Returns null when the invoice doesn't exist.
+    // Refreshes a Pending payment via Payment Inquiry, then returns it, or null.
     public async Task<TransactionResponse?> InquireAsync(string invoiceNo, CancellationToken ct)
     {
         var transaction = await _transactionRepository.GetByInvoiceNoAsync(invoiceNo, ct);

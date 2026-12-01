@@ -3,10 +3,7 @@ using System.Security.Cryptography;
 
 namespace Application.Checkout;
 
-// Creates the invoiceNo before the transaction is saved, because it is signed into the 2C2P
-// Payment Token JWT. Format: INV + UTC yyyyMMddHHmmss + 6 random digits, e.g. INV20261128051934042317
-// (23 alphanumeric characters; 2C2P allows 50). The unique index on transaction.invoice_no catches
-// the rare case of two checkouts in the same second drawing the same digits.
+// Generates invoice numbers like INV20261128051934042317.
 public class InvoiceNumberGenerator
 {
     private const string Prefix = "INV";
@@ -21,13 +18,13 @@ public class InvoiceNumberGenerator
         _timeProvider = timeProvider;
     }
 
+    // Returns a new invoice number.
     public string Generate()
     {
-        // InvariantCulture keeps the Gregorian calendar; under e.g. th-TH the year would print as 2569.
+        // InvariantCulture keeps the Gregorian calendar.
         var timestamp = _timeProvider.GetUtcNow().ToString(TimestampFormat, CultureInfo.InvariantCulture);
 
-        // Cryptographic random rather than Random.Shared: the result page looks a payment up by
-        // invoiceNo, so the number should not be guessable from the time alone.
+        // Cryptographic random so invoice numbers are hard to guess.
         var randomPart = RandomNumberGenerator.GetInt32(RandomPartUpperBound)
             .ToString(RandomPartFormat, CultureInfo.InvariantCulture);
 

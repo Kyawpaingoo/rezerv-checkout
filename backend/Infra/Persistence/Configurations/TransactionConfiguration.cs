@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infra.Persistence.Configurations;
 
+// EF Core mapping for the transaction table.
 public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
 {
+    // Configures columns, indexes and relations.
     public void Configure(EntityTypeBuilder<Transaction> builder)
     {
         builder.ToTable("transaction");
@@ -33,11 +35,11 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
         builder.Property(t => t.PaidAt).HasColumnName("paid_at");
         builder.Property(t => t.RedirectUrl).HasColumnName("redirect_url").HasMaxLength(500);
 
-        // Last line of defence against double charges if the Redis lock fails.
+        // Unique keys guard against double charges.
         builder.HasIndex(t => t.IdempotencyKey).IsUnique().HasDatabaseName("ux_transaction_idempotency_key");
         builder.HasIndex(t => t.InvoiceNo).IsUnique().HasDatabaseName("ux_transaction_invoice_no");
 
-        // Restrict: payment records must never be deleted along with a customer, product or card.
+        // Never cascade-delete payment records.
         builder.HasOne(t => t.Customer).WithMany()
             .HasForeignKey(t => t.CustomerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(t => t.Product).WithMany()

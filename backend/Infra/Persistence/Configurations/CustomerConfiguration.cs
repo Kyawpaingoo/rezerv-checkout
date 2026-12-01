@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Infra.Persistence.Configurations;
 
+// EF Core mapping for the customer table.
 public class CustomerConfiguration : IEntityTypeConfiguration<Customer>
 {
+    // Configures columns, indexes and seed data.
     public void Configure(EntityTypeBuilder<Customer> builder)
     {
         builder.ToTable("customer");
@@ -18,7 +20,7 @@ public class CustomerConfiguration : IEntityTypeConfiguration<Customer>
 
         builder.HasIndex(c => c.Email).IsUnique().HasDatabaseName("ux_customer_email");
 
-        // Seed data: written into the migration, so it is inserted when migrations run.
+        // Seed customers.
         builder.HasData(
             new Customer { Id = 1, FirstName = "Aisha", LastName = "Tan", Email = "aisha.tan@example.com" },
             new Customer { Id = 2, FirstName = "Wei Jie", LastName = "Lim", Email = "weijie.lim@example.com" },

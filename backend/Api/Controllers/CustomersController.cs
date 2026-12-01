@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Controllers;
 
+/// <summary>Endpoints for customers and their saved cards.</summary>
 [ApiController]
 [Route("api/customers")]
 public class CustomersController : ControllerBase
@@ -18,7 +19,7 @@ public class CustomersController : ControllerBase
         _customerCardService = customerCardService;
     }
 
-    /// <summary>Lists all customers (seeded data), ordered by id.</summary>
+    /// <summary>Lists all customers.</summary>
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<CustomerResponse>>(StatusCodes.Status200OK, "application/json")]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken)
@@ -45,7 +46,7 @@ public class CustomersController : ControllerBase
         return Ok(customer);
     }
 
-    /// <summary>Lists a customer's saved cards (masked), newest first. Empty when they have none.</summary>
+    /// <summary>Lists a customer's saved cards.</summary>
     [HttpGet("{id:int}/cards")]
     [ProducesResponseType<IReadOnlyList<CustomerCardResponse>>(StatusCodes.Status200OK, "application/json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]

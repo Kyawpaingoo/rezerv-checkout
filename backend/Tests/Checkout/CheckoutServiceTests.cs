@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Tests.Checkout;
 
-// CheckoutService against in-memory fakes: no Docker needed. Each test starts from a fresh service.
+// Unit tests for CheckoutService using in-memory fakes.
 public class CheckoutServiceTests
 {
     private const int CustomerId = 1;
@@ -57,7 +57,7 @@ public class CheckoutServiceTests
                 MaskedCardNo = "520000XXXXXX0007", CreatedAt = DateTime.UtcNow,
             });
 
-        // The real saved-card steps over the same fakes, so these tests cover Do Payment + Inquiry too.
+        // Real saved-card services over the fakes.
         var recorder = new PaymentResultRecorder(
             transactions, cards, new FakeCacheService(), TimeProvider.System, NullLogger<PaymentResultRecorder>.Instance);
         var inquiry = new PaymentInquiryService(paymentGateway, recorder, NullLogger<PaymentInquiryService>.Instance);
@@ -70,6 +70,7 @@ public class CheckoutServiceTests
             NullLogger<CheckoutService>.Instance);
     }
 
+    // One-time product returns the hosted page URL.
     [Fact]
     public async Task CheckoutAsync_OneTimeProduct_SavesPendingTransactionAndReturnsHostedPageUrl()
     {
@@ -93,6 +94,7 @@ public class CheckoutServiceTests
         Assert.Equal(response.InvoiceNo, sent.InvoiceNo);
     }
 
+    // Recurring product asks for card with save option.
     [Fact]
     public async Task CheckoutAsync_RecurringProduct_AsksForCardWithSaveOption()
     {
@@ -101,6 +103,7 @@ public class CheckoutServiceTests
         Assert.Equal(PaymentSessionMode.CardWithSaveOption, paymentGateway.LastRequest!.Mode);
     }
 
+    // Saved card sends its token and links the card.
     [Fact]
     public async Task CheckoutAsync_SavedCard_SendsTheCustomerTokenAndLinksTheCard()
     {
@@ -111,6 +114,7 @@ public class CheckoutServiceTests
         Assert.Equal(SavedCardId, Assert.Single(transactions.All).CustomerCardId);
     }
 
+    // Same key replays the original response.
     [Fact]
     public async Task CheckoutAsync_SameKeyTwice_ReturnsOriginalResponseWithoutCallingTheGatewayAgain()
     {
@@ -124,6 +128,7 @@ public class CheckoutServiceTests
         Assert.Single(transactions.All);
     }
 
+    // Invalid references throw and create nothing.
     [Theory]
     [InlineData(UnknownId, OneTimeProductId, null)]
     [InlineData(CustomerId, UnknownId, null)]
@@ -141,16 +146,18 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.CallCount);
     }
 
+    // Non-UUID key is rejected.
     [Fact]
     public async Task CheckoutAsync_KeyIsNotAUuid_ThrowsValidationException()
     {
         var request = new CheckoutRequest(CustomerId, OneTimeProductId, null);
 
-        // CheckoutValidationException is what ApplicationExceptionHandler turns into a 400.
+        // Maps to HTTP 400.
         await Assert.ThrowsAsync<CheckoutValidationException>(
             () => service.CheckoutAsync(request, "not-a-uuid", CancellationToken.None));
     }
 
+    // Lock key is based on the idempotency key.
     [Fact]
     public async Task CheckoutAsync_LocksOnTheIdempotencyKey()
     {
@@ -158,10 +165,11 @@ public class CheckoutServiceTests
 
         await CheckoutAsync(OneTimeProductId, idempotencyKey: key);
 
-        // One lock per purchase attempt: a lock per customer would also block their other checkouts.
+        // One lock per purchase attempt.
         Assert.Contains(key, Assert.Single(distributedLock.AcquiredKeys));
     }
 
+    // Held lock throws in-progress.
     [Fact]
     public async Task CheckoutAsync_LockHeldByAnotherRequest_ThrowsInProgressWithoutCallingTheGateway()
     {
@@ -173,6 +181,7 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.CallCount);
     }
 
+    // Unfinished first request throws in-progress.
     [Fact]
     public async Task CheckoutAsync_FirstRequestStillWaitingOnTheGateway_ThrowsInProgress()
     {
@@ -185,6 +194,7 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.CallCount);
     }
 
+    // Failed transaction is replayed.
     [Fact]
     public async Task CheckoutAsync_KeyOfAFailedTransaction_ReplaysTheFailureWithoutCallingTheGateway()
     {
@@ -198,6 +208,7 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.CallCount);
     }
 
+    // Gateway decline marks the transaction failed.
     [Fact]
     public async Task CheckoutAsync_GatewayDeclines_MarksFailedWithTheProviderReason()
     {
@@ -215,6 +226,7 @@ public class CheckoutServiceTests
         Assert.Equal("Invalid currency", saved.RespDesc);
     }
 
+    // Unreachable gateway marks failed and rethrows.
     [Fact]
     public async Task CheckoutAsync_GatewayUnreachable_MarksFailedAndRethrows()
     {
@@ -222,10 +234,11 @@ public class CheckoutServiceTests
 
         await Assert.ThrowsAsync<PaymentGatewayException>(() => CheckoutAsync(OneTimeProductId));
 
-        // Failed, not left Pending: a retry with the same key then gets a final answer instead of 409.
+        // Failed, so a retry gets a final answer.
         Assert.Equal(TransactionStatus.Failed, Assert.Single(transactions.All).Status);
     }
 
+    // Success without redirect URL marks failed.
     [Fact]
     public async Task CheckoutAsync_GatewaySuccessWithoutRedirectUrl_MarksFailedAndThrows()
     {
@@ -237,6 +250,7 @@ public class CheckoutServiceTests
         Assert.Equal(TransactionStatus.Failed, Assert.Single(transactions.All).Status);
     }
 
+    // Invoice clash retries with a new number.
     [Fact]
     public async Task CheckoutAsync_InvoiceNoAlreadyTaken_RetriesWithANewNumber()
     {
@@ -250,6 +264,7 @@ public class CheckoutServiceTests
         Assert.Equal(1, paymentGateway.CallCount);
     }
 
+    // Repeated invoice clashes throw.
     [Fact]
     public async Task CheckoutAsync_InvoiceNoTakenOnEveryAttempt_ThrowsWithoutCallingTheGateway()
     {
@@ -261,6 +276,7 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.CallCount);
     }
 
+    // Saved card confirmed by Inquiry succeeds.
     [Fact]
     public async Task CheckoutAsync_SavedCardConfirmedByInquiry_ReturnsSucceededWithoutRedirect()
     {
@@ -285,6 +301,7 @@ public class CheckoutServiceTests
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Saved card declined by Inquiry fails.
     [Fact]
     public async Task CheckoutAsync_SavedCardDeclinedByInquiry_MarksFailedWithTheReason()
     {
@@ -298,6 +315,7 @@ public class CheckoutServiceTests
         Assert.Equal("Do not honor", saved.RespDesc);
     }
 
+    // Saved card pending at Inquiry stays Pending.
     [Fact]
     public async Task CheckoutAsync_SavedCardStillPendingAtInquiry_StaysPending()
     {
@@ -309,6 +327,7 @@ public class CheckoutServiceTests
         Assert.Equal(TransactionStatus.Pending, Assert.Single(transactions.All).Status);
     }
 
+    // Amount mismatch marks failed.
     [Fact]
     public async Task CheckoutAsync_SavedCardInquiryReportsAnotherAmount_MarksFailed()
     {
@@ -321,6 +340,7 @@ public class CheckoutServiceTests
         Assert.Equal("MISMATCH", Assert.Single(transactions.All).RespCode);
     }
 
+    // 3-D Secure returns the bank URL.
     [Fact]
     public async Task CheckoutAsync_SavedCardNeeds3DSecure_ReturnsTheUrlAndWaitsForTheReturn()
     {
@@ -334,6 +354,7 @@ public class CheckoutServiceTests
         Assert.Equal(0, paymentGateway.InquiryCallCount);
     }
 
+    // Do Payment error falls back to Inquiry.
     [Fact]
     public async Task CheckoutAsync_SavedCardDoPaymentUnreachable_AsksInquiryInsteadOfFailing()
     {
@@ -347,6 +368,7 @@ public class CheckoutServiceTests
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Inquiry error stays Pending and replays.
     [Fact]
     public async Task CheckoutAsync_SavedCardInquiryUnavailable_ReturnsPendingAndReplaysItWithoutNewCalls()
     {
@@ -363,15 +385,18 @@ public class CheckoutServiceTests
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Builds a fake Inquiry result.
     private static PaymentResult InquiryResult(
         string invoiceNo, PaymentOutcome outcome, string respCode, string respDesc = "Transaction is successful.") => new(
         invoiceNo, OneTimePrice, Currency, outcome, respCode, respDesc,
         PaymentChannel: "CC", SavedCardMaskedNo, ProviderRef: "tran-ref-1", CustomerToken: SavedCardToken);
 
+    // Runs a checkout for the test customer.
     private Task<CheckoutResponse> CheckoutAsync(int productId, int? cardId = null, string? idempotencyKey = null) =>
         service.CheckoutAsync(
             new CheckoutRequest(CustomerId, productId, cardId), idempotencyKey ?? NewKey(), CancellationToken.None);
 
+    // Creates a new idempotency key.
     private static string NewKey() => Guid.NewGuid().ToString();
 
     private static Transaction ExistingTransaction(string idempotencyKey, TransactionStatus status, string? redirectUrl) => new()

@@ -4,13 +4,12 @@ using Testcontainers.MySql;
 
 namespace Tests.Persistence;
 
-// One real MySQL 8 container per test class, with the app's migrations (and seed data) applied.
-// Real MySQL rather than an in-memory provider: the tests depend on unique indexes, duplicate-key
-// errors and conditional UPDATEs behaving exactly as in production.
+// Real MySQL container with migrations applied, shared per test class.
 public sealed class MySqlFixture : IAsyncLifetime
 {
     private readonly MySqlContainer container = new MySqlBuilder("mysql:8.0").Build();
 
+    // Creates a DbContext for the container.
     public CheckoutDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<CheckoutDbContext>()
@@ -20,6 +19,7 @@ public sealed class MySqlFixture : IAsyncLifetime
         return new CheckoutDbContext(options);
     }
 
+    // Starts the container and applies migrations.
     public async Task InitializeAsync()
     {
         await container.StartAsync();
@@ -28,5 +28,6 @@ public sealed class MySqlFixture : IAsyncLifetime
         await db.Database.MigrateAsync();
     }
 
+    // Stops the container.
     public async Task DisposeAsync() => await container.DisposeAsync();
 }

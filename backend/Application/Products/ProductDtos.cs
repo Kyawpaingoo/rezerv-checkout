@@ -21,10 +21,11 @@ public record ProductResponse
     /// <example>SGD</example>
     public required string Currency { get; init; }
 
-    /// <summary>OneTime or Recurring. Recurring products save the card as a 2C2P customer token.</summary>
+    /// <summary>OneTime or Recurring (Recurring saves the card).</summary>
     /// <example>Recurring</example>
     public required PaymentType PaymentType { get; init; }
 
+    /// <summary>Builds the response from a product.</summary>
     public static ProductResponse From(Product product) => new()
     {
         Id = product.Id,

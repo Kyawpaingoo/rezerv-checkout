@@ -3,6 +3,7 @@ using StackExchange.Redis;
 
 namespace Infra.HealthChecks;
 
+// Health check that Redis answers PING.
 internal sealed class RedisHealthCheck : IHealthCheck
 {
     private readonly IConnectionMultiplexer _redis;
@@ -12,6 +13,7 @@ internal sealed class RedisHealthCheck : IHealthCheck
         _redis = redis;
     }
 
+    // Pings Redis and reports the result.
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         try

@@ -10,9 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Tests.Checkout;
 
-// POST /api/checkout through the real pipeline: controller, CheckoutService, MySQL and Redis.
-// Only 2C2P is faked. Needs Docker. Every test uses a new Idempotency-Key, so tests sharing the
-// containers don't affect each other.
+// API tests for POST /api/checkout with real MySQL and Redis (needs Docker).
 public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
 {
     private const string CheckoutPath = "/api/checkout";
@@ -24,7 +22,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
     private const int SeededOneTimeProductId = 1;
     private const decimal SeededOneTimeProductPrice = 25.00m;
 
-    // Long enough that all parallel requests arrive while the first one is still "inside 2C2P".
+    // Keeps the first request busy while duplicates arrive.
     private static readonly TimeSpan GatewayDelay = TimeSpan.FromMilliseconds(500);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -32,6 +30,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         Converters = { new JsonStringEnumConverter() },
     };
 
+    // Parallel duplicates create one transaction.
     [Fact]
     public async Task ParallelRequestsWithOneKey_CreateOneTransactionAndCallTheGatewayOnce()
     {
@@ -54,6 +53,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         Assert.Equal(1, gateway.CallCount);
     }
 
+    // Unique index still protects without the lock.
     [Fact]
     public async Task ParallelRequestsWithOneKey_WithoutTheRedisLock_UniqueIndexStillAllowsOnePayment()
     {
@@ -69,6 +69,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         await AssertExactlyOnePaymentAsync(gateway, key, responses);
     }
 
+    // Missing key returns 400.
     [Fact]
     public async Task MissingIdempotencyKey_Returns400WithoutCallingTheGateway()
     {
@@ -82,10 +83,11 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         Assert.Equal(0, gateway.CallCount);
     }
 
+    // Saved card is charged and confirmed.
     [Fact]
     public async Task SavedCard_IsChargedAndConfirmedByInquiry()
     {
-        // Through real MySQL: Inquiry must see the payment token that checkout stored after Payment Token.
+        // Inquiry must see the stored payment token.
         var gateway = new FakePaymentGateway
         {
             InquiryResultFor = invoiceNo => new PaymentResult(
@@ -111,6 +113,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         Assert.Equal(cardId, stored.CustomerCardId);
     }
 
+    // Inserts a saved card and returns its id.
     private async Task<int> SeedCardAsync()
     {
         var card = new CustomerCard
@@ -127,6 +130,7 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         return card.Id;
     }
 
+    // Asserts only one payment was made.
     private async Task AssertExactlyOnePaymentAsync(
         FakePaymentGateway gateway, string key, IReadOnlyList<HttpResponseMessage> responses)
     {
@@ -151,12 +155,14 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         }
     }
 
+    // Sends the same checkout in parallel.
     private static async Task<IReadOnlyList<HttpResponseMessage>> SendInParallelAsync(HttpClient client, string key)
     {
         var requests = Enumerable.Range(0, ParallelRequests).Select(_ => PostCheckoutAsync(client, key));
         return await Task.WhenAll(requests);
     }
 
+    // Posts a checkout request.
     private static Task<HttpResponseMessage> PostCheckoutAsync(
         HttpClient client, string key, CheckoutRequest? checkoutRequest = null)
     {
@@ -168,16 +174,19 @@ public class CheckoutApiTests(CheckoutApiFixture fixture) : IClassFixture<Checko
         return client.SendAsync(request);
     }
 
+    // Loads the transaction for a key.
     private async Task<Transaction> GetTransactionAsync(string key)
     {
         await using var db = fixture.CreateDbContext();
         return await db.Transactions.AsNoTracking().SingleAsync(t => t.IdempotencyKey == key);
     }
 
+    // Reads the checkout response body.
     private static async Task<CheckoutResponse> ReadCheckoutAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<CheckoutResponse>(JsonOptions))!;
 
     private static CheckoutRequest NewCheckoutRequest() => new(SeededCustomerId, SeededOneTimeProductId, null);
 
+    // Creates a new idempotency key.
     private static string NewKey() => Guid.NewGuid().ToString();
 }

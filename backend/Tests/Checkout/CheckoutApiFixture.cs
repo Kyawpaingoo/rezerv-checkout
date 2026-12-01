@@ -13,27 +13,27 @@ using Testcontainers.Redis;
 
 namespace Tests.Checkout;
 
-// Real MySQL 8 and Redis containers, started once for the test class. Each test builds its own API
-// host, usually with its own fake 2C2P, so call counts never leak between tests.
+// Starts MySQL and Redis containers and builds test API hosts.
 public sealed class CheckoutApiFixture : IAsyncLifetime
 {
-    // Fake values that only pass the startup validation of TwoC2POptions; 2C2P itself is replaced.
+    // Fake 2C2P settings that pass startup validation.
     private const string TestMerchantId = "TEST_MERCHANT";
     private const string TestSecretKey = "test-secret-key-that-is-at-least-32-chars";
     private const string TestBackendReturnUrl = "https://checkout.test/api/payments/2c2p/notification";
 
-    // Not "Development", so appsettings.Development.json (real sandbox credentials) is never loaded.
+    // Avoids loading appsettings.Development.json.
     private const string TestEnvironment = "Testing";
 
     private readonly MySqlContainer mySql = new MySqlBuilder("mysql:8.0").Build();
     private readonly RedisContainer redis = new RedisBuilder("redis:7.4").Build();
 
-    // Signs a payload the way 2C2P does, with the same fake secret the API host is given.
+    // Signs payloads like 2C2P with the test secret.
     private readonly TwoC2PJwt jwt = new(Options.Create(new TwoC2POptions { SecretKey = TestSecretKey }));
 
+    // Returns a JWT signed like 2C2P would sign it.
     public string SignAs2C2P(object payload) => jwt.Sign(payload);
 
-    // paymentGateway null keeps the real 2C2P gateway, so its signature checks run (notification tests).
+    // Builds an API host; a null gateway keeps the real 2C2P gateway.
     public WebApplicationFactory<Program> CreateApi(IPaymentGateway? paymentGateway, IDistributedLock? distributedLock = null)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -62,6 +62,7 @@ public sealed class CheckoutApiFixture : IAsyncLifetime
         });
     }
 
+    // Creates a DbContext for the test database.
     public CheckoutDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<CheckoutDbContext>()
@@ -71,11 +72,13 @@ public sealed class CheckoutApiFixture : IAsyncLifetime
         return new CheckoutDbContext(options);
     }
 
+    // Starts the containers.
     public async Task InitializeAsync()
     {
         await Task.WhenAll(mySql.StartAsync(), redis.StartAsync());
     }
 
+    // Stops the containers.
     public async Task DisposeAsync()
     {
         await mySql.DisposeAsync();

@@ -3,8 +3,9 @@ using Domain.Entities;
 
 namespace Application.Abstractions.IServices;
 
+// Saves verified payment results on transactions.
 public interface IPaymentResultRecorder
 {
-    // Applies a verified result (notification or Payment Inquiry); safe to call again with the same result.
+    // Applies a verified payment result; safe to repeat.
     Task RecordAsync(Transaction transaction, PaymentResult result, CancellationToken ct);
 }

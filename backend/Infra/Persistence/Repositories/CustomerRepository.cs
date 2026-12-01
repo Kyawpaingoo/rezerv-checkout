@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Infra.Persistence.Repositories;
 
+// EF Core repository for customers.
 internal sealed class CustomerRepository : ICustomerRepository
 {
     private readonly CheckoutDbContext _dbContext;
@@ -13,6 +14,7 @@ internal sealed class CustomerRepository : ICustomerRepository
         _dbContext = dbContext;
     }
 
+    // Lists all customers by id.
     public async Task<IReadOnlyList<Customer>> GetAllAsync(CancellationToken cancellationToken)
     {
         return await _dbContext.Customers
@@ -21,6 +23,7 @@ internal sealed class CustomerRepository : ICustomerRepository
             .ToListAsync(cancellationToken);
     }
 
+    // Gets a customer by id, or null.
     public async Task<Customer?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
         return await _dbContext.Customers

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Infra.Persistence.Repositories;
 
+// EF Core repository for products.
 internal sealed class ProductRepository : IProductRepository
 {
     private readonly CheckoutDbContext _dbContext;
@@ -13,6 +14,7 @@ internal sealed class ProductRepository : IProductRepository
         _dbContext = dbContext;
     }
 
+    // Lists all products by id.
     public async Task<IReadOnlyList<Product>> GetAllAsync(CancellationToken cancellationToken)
     {
         return await _dbContext.Products
@@ -21,6 +23,7 @@ internal sealed class ProductRepository : IProductRepository
             .ToListAsync(cancellationToken);
     }
 
+    // Gets a product by id, or null.
     public async Task<Product?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
         return await _dbContext.Products

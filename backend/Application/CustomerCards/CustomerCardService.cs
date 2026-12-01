@@ -3,6 +3,7 @@ using Application.Abstractions.IServices;
 
 namespace Application.CustomerCards;
 
+// Reads customers' saved cards, cached in Redis.
 public class CustomerCardService : ICustomerCardService
 {
     private readonly ICustomerRepository _customerRepository;
@@ -19,7 +20,7 @@ public class CustomerCardService : ICustomerCardService
         _cache = cache;
     }
 
-    // Returns null when the customer does not exist, and an empty list when they have no saved cards.
+    // Lists a customer's saved cards, or null if the customer does not exist.
     public async Task<IReadOnlyList<CustomerCardResponse>?> GetByCustomerIdAsync(int customerId, CancellationToken cancellationToken)
     {
         var cacheKey = LookupCache.CustomerCardsKey(customerId);
@@ -38,7 +39,7 @@ public class CustomerCardService : ICustomerCardService
         var cards = await _customerCardRepository.GetByCustomerIdAsync(customerId, cancellationToken);
         var response = cards.Select(CustomerCardResponse.From).ToList();
 
-        // An empty list is cached too. The notification handler removes this key when it saves a new card.
+        // Cache even an empty list; it is cleared when a card is saved.
         await _cache.SetAsync(cacheKey, response, LookupCache.CardsDuration, cancellationToken);
         return response;
     }

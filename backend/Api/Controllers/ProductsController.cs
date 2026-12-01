@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Controllers;
 
+/// <summary>Endpoints for products.</summary>
 [ApiController]
 [Route("api/products")]
 public class ProductsController : ControllerBase
@@ -15,7 +16,7 @@ public class ProductsController : ControllerBase
         _productService = productService;
     }
 
-    /// <summary>Lists all products (seeded data), ordered by id.</summary>
+    /// <summary>Lists all products.</summary>
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK, "application/json")]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken)

@@ -1,14 +1,13 @@
 namespace Application.Abstractions.IRepository;
 
-// What ITransactionRepository.InsertAsync did. The two duplicates need opposite handling, so they are
-// kept apart: a repeated Idempotency-Key is a replay, while a repeated invoiceNo is an unlucky draw.
+// Outcome of inserting a transaction.
 public enum TransactionInsertResult
 {
     Inserted,
 
-    // Another request with the same Idempotency-Key got there first: answer with its transaction.
+    // Same Idempotency-Key already exists: replay it.
     DuplicateIdempotencyKey,
 
-    // Another checkout already uses this invoiceNo: generate a new one and insert again.
+    // Invoice number taken: generate a new one and retry.
     DuplicateInvoiceNo
 }

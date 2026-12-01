@@ -7,9 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Application.Checkout;
 
-// Second half of a saved-card checkout, after the Payment Token: charge the card (Do Payment),
-// then confirm the outcome with Payment Inquiry. Do Payment's answer alone never marks a payment
-// Succeeded, because only the notification or Payment Inquiry may do that.
+// Charges a saved card (Do Payment) and confirms it with Payment Inquiry.
 public class SavedCardPayment : ISavedCardPayment
 {
     private readonly IPaymentGateway _paymentGateway;
@@ -29,25 +27,23 @@ public class SavedCardPayment : ISavedCardPayment
         _logger = logger;
     }
 
-    // CancellationToken.None throughout: once the card may be charged, a client that disconnects
-    // must not stop us from recording what happened.
+    // Pays with the saved card; ignores client cancellation once charging starts.
     public async Task<CheckoutResponse> PayAsync(Transaction transaction, string paymentToken, CustomerCard card)
     {
         var payment = await ChargeAsync(transaction.InvoiceNo, paymentToken, card);
 
         if (payment?.RedirectUrl is string threeDSecureUrl)
         {
-            // The bank wants 3-D Secure: the browser goes there, and Inquiry runs when it comes back.
+            // 3-D Secure required: send the browser there.
             await _transactionRepository.SetPaymentSessionAsync(
                 transaction.Id, paymentToken, threeDSecureUrl, CancellationToken.None);
             return new CheckoutResponse(transaction.InvoiceNo, TransactionStatus.Pending, threeDSecureUrl);
         }
 
-        // Saving the token marks this checkout as answered, so a replay of the same Idempotency-Key
-        // returns this response instead of "in progress" (see CheckoutService.ReturnExistingCheckout).
+        // Saving the token marks the checkout as answered for replays.
         await _transactionRepository.SetPaymentSessionAsync(transaction.Id, paymentToken, null, CancellationToken.None);
 
-        // Inquiry checks the row as stored (with its payment token now), not the copy checkout created.
+        // Re-read so Inquiry sees the stored payment token.
         var answered = await ReadTransactionAsync(transaction.InvoiceNo);
         await _inquiryService.ConfirmAsync(answered, CancellationToken.None);
 
@@ -56,12 +52,12 @@ public class SavedCardPayment : ISavedCardPayment
     }
 
     #region Private Methods
+    // Reloads the transaction from the database.
     private async Task<Transaction> ReadTransactionAsync(string invoiceNo) =>
         await _transactionRepository.GetByInvoiceNoAsync(invoiceNo, CancellationToken.None)
             ?? throw new InvalidOperationException($"Transaction {invoiceNo} disappeared during checkout.");
 
-    // Returns null when the provider could not be reached or answered with something unreadable.
-    // The card may still have been charged, so that is not a failure: Payment Inquiry decides.
+    // Calls Do Payment; returns null on gateway errors so Inquiry decides.
     private async Task<SavedCardPaymentResult?> ChargeAsync(string invoiceNo, string paymentToken, CustomerCard card)
     {
         var request = new SavedCardPaymentRequest(invoiceNo, paymentToken, card.CustomerToken);

@@ -11,7 +11,7 @@ using Tests.Checkout;
 
 namespace Tests.Transactions;
 
-// GET /api/transactions/{invoiceNo} and POST .../inquiry against real MySQL and Redis. Needs Docker.
+// API tests for the transaction endpoints (needs Docker).
 public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<CheckoutApiFixture>
 {
     private const int SeededCustomerId = 1;
@@ -23,6 +23,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Converters = { new JsonStringEnumConverter() },
     };
 
+    // Known invoice returns details with no-store.
     [Fact]
     public async Task KnownInvoice_ReturnsTheDetailsAndForbidsCaching()
     {
@@ -45,6 +46,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Null(body.FailureReason);
     }
 
+    // Status changes show on the next read.
     [Fact]
     public async Task StatusChange_IsVisibleOnTheNextRead()
     {
@@ -69,6 +71,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal("Insufficient funds", body.FailureReason);
     }
 
+    // Paid transaction shows the payment method name.
     [Fact]
     public async Task PaidTransaction_NamesThePaymentMethodWithoutStoringIt()
     {
@@ -89,6 +92,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal("Mastercard", body.PaymentMethod);
     }
 
+    // Unknown invoice returns 404.
     [Fact]
     public async Task UnknownInvoice_Returns404()
     {
@@ -100,6 +104,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    // Inquiry records a saved-card result.
     [Fact]
     public async Task Inquiry_PendingSavedCardPayment_RecordsTheConfirmedResult()
     {
@@ -122,6 +127,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Inquiry marks a hosted-page payment succeeded.
     [Fact]
     public async Task Inquiry_HostedPagePaymentConfirmedByInquiry_MarksSucceeded()
     {
@@ -143,6 +149,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Cancelled hosted-page payment is marked failed.
     [Fact]
     public async Task Inquiry_HostedPagePaymentCancelled_MarksFailedWithTheReason()
     {
@@ -167,6 +174,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(SeededRecurringProductId, body.ProductId);
     }
 
+    // Not-started payment stays Pending.
     [Fact]
     public async Task Inquiry_HostedPagePaymentNotStartedYet_StaysPending()
     {
@@ -187,6 +195,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // No payment token skips the gateway.
     [Fact]
     public async Task Inquiry_HostedPageWithoutPaymentToken_DoesNotCallTheGateway()
     {
@@ -207,6 +216,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(0, paymentGateway.InquiryCallCount);
     }
 
+    // Recurring success saves the card once.
     [Fact]
     public async Task Inquiry_RecurringHostedPageSuccessWithToken_SavesTheCardOnce()
     {
@@ -232,6 +242,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(1, paymentGateway.InquiryCallCount);
     }
 
+    // Inquiry for unknown invoice returns 404.
     [Fact]
     public async Task Inquiry_UnknownInvoice_Returns404()
     {
@@ -243,8 +254,7 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    // Call after the API host has started: it creates the schema on startup.
-    // A seeded row has its payment token by default, as after 2C2P answered checkout.
+    // Inserts a transaction (call after the API host starts).
     private async Task<Transaction> SeedTransactionAsync(
         TransactionStatus status, bool withSavedCard = false, string? paymentToken = FakePaymentGateway.PaymentToken)
     {
@@ -280,10 +290,12 @@ public class TransactionApiTests(CheckoutApiFixture fixture) : IClassFixture<Che
         return transaction;
     }
 
+    // Builds a successful payment result.
     private static PaymentResult SuccessResult(string invoiceNo, string? customerToken) => new(
         invoiceNo, 120.00m, "SGD", PaymentOutcome.Succeeded, "0000", "Transaction is successful.",
         PaymentChannel: "VI", MaskedCardNo: "411111XXXXXX1111", ProviderRef: "tran-ref-1", CustomerToken: customerToken);
 
+    // Builds a non-success payment result.
     private static PaymentResult UnpaidResult(string invoiceNo, PaymentOutcome outcome, string respCode, string respDesc) => new(
         invoiceNo, 120.00m, "SGD", outcome, respCode, respDesc,
         PaymentChannel: null, MaskedCardNo: null, ProviderRef: null, CustomerToken: null);

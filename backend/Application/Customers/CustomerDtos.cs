@@ -20,6 +20,7 @@ public record CustomerResponse
     /// <example>Aisha Tan</example>
     public required string FullName { get; init; }
 
+    /// <summary>Builds the response from a customer.</summary>
     public static CustomerResponse From(Customer customer) => new()
     {
         Id = customer.Id,

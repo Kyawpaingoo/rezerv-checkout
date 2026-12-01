@@ -7,13 +7,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Tests.Persistence;
 
-// Needs Docker. Each test uses its own idempotency key and invoiceNo, so tests sharing the
-// container don't affect each other. A new DbContext per step mirrors separate HTTP requests.
+// Integration tests for TransactionRepository on real MySQL (needs Docker).
 public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySqlFixture>
 {
     private const int SeededCustomerId = 1;
     private const int SeededProductId = 1;
 
+    // New key inserts the transaction.
     [Fact]
     public async Task InsertAsync_NewIdempotencyKey_InsertsTheTransaction()
     {
@@ -28,6 +28,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(25.00m, saved.Amount);
     }
 
+    // Same key reports a duplicate.
     [Fact]
     public async Task InsertAsync_SameIdempotencyKey_ReportsTheDuplicateAndKeepsTheOriginal()
     {
@@ -41,6 +42,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(original.InvoiceNo, saved!.InvoiceNo);
     }
 
+    // A rejected insert is not retried.
     [Fact]
     public async Task InsertAsync_AfterDuplicate_DoesNotRetryTheInsertOnTheNextSave()
     {
@@ -52,10 +54,11 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(TransactionInsertResult.DuplicateIdempotencyKey,
             await new TransactionRepository(db).InsertAsync(duplicate, CancellationToken.None));
 
-        // Would throw a duplicate-key error again if the rejected row were still tracked.
+        // Would fail if the rejected row were still tracked.
         await db.SaveChangesAsync();
     }
 
+    // Same invoice number is not a replay.
     [Fact]
     public async Task InsertAsync_SameInvoiceNo_IsNotTreatedAsAReplay()
     {
@@ -63,11 +66,12 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         var collision = NewPendingTransaction(invoiceNo: original.InvoiceNo);
         await InsertAsync(original);
 
-        // A different checkout that drew the same invoiceNo must not be answered with someone else's payment.
+        // An invoice clash is not a replay.
         Assert.Equal(TransactionInsertResult.DuplicateInvoiceNo, await InsertAsync(collision));
         Assert.Null(await GetByIdempotencyKeyAsync(collision.IdempotencyKey));
     }
 
+    // Finds by invoice number, or null.
     [Fact]
     public async Task GetByInvoiceNoAsync_FindsTheTransaction_AndReturnsNullForAnUnknownOne()
     {
@@ -82,6 +86,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Null(await repository.GetByInvoiceNoAsync("INV-DOES-NOT-EXIST", CancellationToken.None));
     }
 
+    // Saves token and URL, keeps Pending.
     [Fact]
     public async Task SetPaymentSessionAsync_SavesTokenAndRedirectUrl_AndLeavesStatusPending()
     {
@@ -100,6 +105,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(TransactionStatus.Pending, saved.Status);
     }
 
+    // Links a card when none is linked.
     [Fact]
     public async Task LinkCardIfUnsetAsync_NoCardYet_LinksTheCard()
     {
@@ -112,6 +118,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(cardId, (await GetByIdempotencyKeyAsync(transaction.IdempotencyKey))!.CustomerCardId);
     }
 
+    // Keeps an already linked card.
     [Fact]
     public async Task LinkCardIfUnsetAsync_CardAlreadyLinked_LeavesIt()
     {
@@ -126,6 +133,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(chargedCardId, (await GetByIdempotencyKeyAsync(transaction.IdempotencyKey))!.CustomerCardId);
     }
 
+    // Pending transaction is marked failed.
     [Fact]
     public async Task MarkFailedIfPendingAsync_PendingTransaction_MarksItFailed()
     {
@@ -140,6 +148,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal("Duplicate invoice.", saved.RespDesc);
     }
 
+    // Succeeded transaction is unchanged.
     [Fact]
     public async Task MarkFailedIfPendingAsync_SucceededTransaction_LeavesItUnchanged()
     {
@@ -155,6 +164,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal("0000", saved.RespCode);
     }
 
+    // Pending transaction saves provider details.
     [Fact]
     public async Task MarkSucceedIfPendingAsync_PendingTransaction_SavesTheProviderDetails()
     {
@@ -173,10 +183,11 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(paidAt, saved.PaidAt);
     }
 
+    // Saves values at 2C2P's max lengths.
     [Fact]
     public async Task MarkSucceedIfPendingAsync_SavesValuesAsLongAs2C2PAllows()
     {
-        // 2C2P allows tranRef and respDesc up to 255 characters and channelCode up to 30.
+        // Max lengths allowed by 2C2P.
         var transaction = NewPendingTransaction();
         await InsertAsync(transaction);
         var result = new PaymentResult(
@@ -196,6 +207,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Equal(result.ProviderRef, saved.ProviderRef);
     }
 
+    // Failed transaction is unchanged.
     [Fact]
     public async Task MarkSucceedIfPendingAsync_FailedTransaction_LeavesItUnchanged()
     {
@@ -212,6 +224,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         Assert.Null(saved.PaidAt);
     }
 
+    // Builds a new Pending transaction.
     private static Transaction NewPendingTransaction(string? idempotencyKey = null, string? invoiceNo = null)
     {
         var unique = Guid.NewGuid().ToString("N");
@@ -230,12 +243,14 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         };
     }
 
+    // Inserts with a fresh DbContext.
     private async Task<TransactionInsertResult> InsertAsync(Transaction transaction)
     {
         await using var db = mySql.CreateDbContext();
         return await new TransactionRepository(db).InsertAsync(transaction, CancellationToken.None);
     }
 
+    // Adds a saved card and returns its id.
     private async Task<int> AddCardAsync()
     {
         var card = new CustomerCard
@@ -251,18 +266,21 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         return card.Id;
     }
 
+    // Links a card with a fresh DbContext.
     private async Task<bool> LinkCardAsync(long transactionId, int cardId)
     {
         await using var db = mySql.CreateDbContext();
         return await new TransactionRepository(db).LinkCardIfUnsetAsync(transactionId, cardId, CancellationToken.None);
     }
 
+    // Loads by idempotency key.
     private async Task<Transaction?> GetByIdempotencyKeyAsync(string idempotencyKey)
     {
         await using var db = mySql.CreateDbContext();
         return await new TransactionRepository(db).GetByIdempotencyKeyAsync(idempotencyKey, CancellationToken.None);
     }
 
+    // Marks succeeded with a fresh DbContext.
     private async Task<bool> MarkSucceededAsync(Transaction transaction, DateTime paidAt)
     {
         var result = new PaymentResult(
@@ -273,6 +291,7 @@ public class TransactionRepositoryTests(MySqlFixture mySql) : IClassFixture<MySq
         return await new TransactionRepository(db).MarkSucceedIfPendingAsync(transaction.Id, result, paidAt, CancellationToken.None);
     }
 
+    // Marks failed with a fresh DbContext.
     private async Task<bool> MarkFailedAsync(long id, string respCode, string respDesc)
     {
         await using var db = mySql.CreateDbContext();

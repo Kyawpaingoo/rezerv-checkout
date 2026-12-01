@@ -3,18 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace Infra.Payments.TwoC2P;
 
+// Shared JSON settings for 2C2P.
 internal static class TwoC2PJson
 {
-    // camelCase names to match 2C2P. Null optional fields are left out, so a OneTime request
-    // has no paymentChannel at all (2C2P then shows every payment method).
+    // camelCase and omit nulls, as 2C2P expects.
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 }
 
-// Body of every 2C2P JWT call and response: { "payload": "<JWT>" }.
-// On some errors 2C2P answers with a plain, unsigned { "respCode": ..., "respDesc": ... } instead.
+// { "payload": "<JWT>" } wrapper; unsigned errors use respCode/respDesc.
 internal sealed record TwoC2PEnvelope
 {
     public string? Payload { get; init; }
@@ -22,6 +21,7 @@ internal sealed record TwoC2PEnvelope
     public string? RespDesc { get; init; }
 }
 
+// Payment Token request (signed).
 internal sealed record PaymentTokenRequest
 {
     [JsonPropertyName("merchantID")]
@@ -42,7 +42,7 @@ internal sealed record PaymentTokenRequest
     public string? Request3DS { get; init; }
 }
 
-// Decoded payload of a 2C2P payment result (backend notification or Payment Inquiry). Fields we don't use are ignored.
+// Payment result from a notification or Payment Inquiry.
 internal sealed record PaymentResultPayload
 {
     public string? InvoiceNo { get; init; }
@@ -56,8 +56,7 @@ internal sealed record PaymentResultPayload
     public string? RespDesc { get; init; }
 }
 
-// Do Payment (Direct API): plain JSON, unlike every other 2C2P call. Charges the saved card behind
-// customerToken, using the paymentToken created for this invoice.
+// Do Payment request (plain JSON) to charge a saved card.
 internal sealed record DoPaymentRequest
 {
     public required string PaymentToken { get; init; }
@@ -65,23 +64,26 @@ internal sealed record DoPaymentRequest
     public required string Locale { get; init; }
 }
 
+// Do Payment channel and data.
 internal sealed record DoPaymentDetails
 {
     public required DoPaymentCode Code { get; init; }
     public required DoPaymentData Data { get; init; }
 }
 
+// Do Payment channel code.
 internal sealed record DoPaymentCode
 {
     public required string ChannelCode { get; init; }
 }
 
+// Do Payment saved card token.
 internal sealed record DoPaymentData
 {
     public required string CustomerToken { get; init; }
 }
 
-// For respCode 1001, Data holds the 3-D Secure page the browser must be sent to.
+// Do Payment response; Data is the 3-D Secure URL for respCode 1001.
 internal sealed record DoPaymentResponse
 {
     public string? ChannelCode { get; init; }
@@ -91,7 +93,7 @@ internal sealed record DoPaymentResponse
     public string? RespDesc { get; init; }
 }
 
-// Payment Inquiry request (signed). The answer is a PaymentResultPayload, the same as the notification.
+// Payment Inquiry request (signed).
 internal sealed record PaymentInquiryRequest
 {
     [JsonPropertyName("merchantID")]
@@ -100,6 +102,7 @@ internal sealed record PaymentInquiryRequest
     public required string Locale { get; init; }
 }
 
+// Payment Token response.
 internal sealed record PaymentTokenResponse
 {
     public string? WebPaymentUrl { get; init; }

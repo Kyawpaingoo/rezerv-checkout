@@ -2,6 +2,7 @@ using Domain.Enums;
 
 namespace Domain.Entities;
 
+// A product that can be purchased.
 public class Product
 {
     public int Id { get; set; }

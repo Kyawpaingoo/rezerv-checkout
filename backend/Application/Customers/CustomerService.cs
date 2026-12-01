@@ -3,6 +3,7 @@ using Application.Abstractions.IServices;
 
 namespace Application.Customers;
 
+// Reads customers, cached in Redis.
 public class CustomerService : ICustomerService
 {
     private readonly ICustomerRepository _customerRepository;
@@ -16,6 +17,7 @@ public class CustomerService : ICustomerService
         _cache = cache;
     }
 
+    // Lists all customers.
     public async Task<IReadOnlyList<CustomerResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
         var cached = await _cache.GetAsync<IReadOnlyList<CustomerResponse>>(LookupCache.AllCustomersKey, cancellationToken);
@@ -31,6 +33,7 @@ public class CustomerService : ICustomerService
         return response;
     }
 
+    // Gets a customer by id, or null.
     public async Task<CustomerResponse?> GetByIdAsync(int id, CancellationToken cancellationToken)
     {
         var cacheKey = LookupCache.CustomerKey(id);

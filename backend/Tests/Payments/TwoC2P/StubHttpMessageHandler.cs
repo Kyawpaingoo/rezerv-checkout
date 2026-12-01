@@ -1,12 +1,13 @@
 namespace Tests.Payments.TwoC2P;
 
-// Stands in for the 2C2P server: records the request and returns whatever the test supplies.
+// Fake HTTP handler that records the request and returns a test response.
 internal sealed class StubHttpMessageHandler(
     Func<CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
 {
     public Uri? LastRequestUri { get; private set; }
     public string LastRequestBody { get; private set; } = string.Empty;
 
+    // Records the request and returns the stub response.
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {

@@ -3,7 +3,7 @@ using Application.Payments;
 
 namespace Tests.Checkout;
 
-// Stands in for 2C2P. Counts calls thread-safely so the concurrency tests can assert "exactly one call".
+// Fake 2C2P gateway that returns configured results and counts calls.
 internal sealed class FakePaymentGateway : IPaymentGateway
 {
     public const string Name = "FakeProvider";
@@ -26,18 +26,17 @@ internal sealed class FakePaymentGateway : IPaymentGateway
 
     public SavedCardPaymentRequest? LastSavedCardRequest { get; private set; }
 
-    // Null means Do Payment answers 2000 (completed, ask Payment Inquiry).
+    // Null means Do Payment answers 2000.
     public SavedCardPaymentResult? SavedCardResultToReturn { get; set; }
 
     public Exception? SavedCardExceptionToThrow { get; set; }
 
-    // Builds Payment Inquiry's answer for an invoiceNo (checkout generates it, so tests can't know it
-    // up front). Null means the inquiry call fails (provider unreachable).
+    // Builds the Inquiry answer per invoice; null makes Inquiry fail.
     public Func<string, PaymentResult>? InquiryResultFor { get; set; }
 
     public PaymentSessionRequest? LastRequest { get; private set; }
 
-    // Keeps the first request "inside 2C2P" long enough for parallel duplicates to arrive meanwhile.
+    // Delay to simulate a slow Payment Token call.
     public TimeSpan Delay { get; init; } = TimeSpan.Zero;
 
     // Null means a successful Payment Token response.
@@ -45,18 +44,22 @@ internal sealed class FakePaymentGateway : IPaymentGateway
 
     public Exception? ExceptionToThrow { get; set; }
 
-    // What ReadPaymentResultAsync returns; null means the payload's signature is rejected.
+    // Result to read; null rejects the signature.
     public PaymentResult? PaymentResultToRead { get; set; }
 
+    // Fake hosted-page URL for an invoice.
     public static string RedirectUrlFor(string invoiceNo) => $"https://payment.test/{invoiceNo}";
 
+    // Returns the configured notification result or throws.
     public Task<PaymentResult> ReadPaymentResultAsync(string payload, CancellationToken ct) =>
         PaymentResultToRead is null
             ? throw new PaymentNotificationException("Signature rejected by the fake gateway.")
             : Task.FromResult(PaymentResultToRead);
 
+    // Returns a fake method name.
     public string GetPaymentMethodName(string channelCode) => $"Fake {channelCode}";
 
+    // Fakes Do Payment.
     public Task<SavedCardPaymentResult> PaySavedCardAsync(SavedCardPaymentRequest request, CancellationToken ct)
     {
         Interlocked.Increment(ref savedCardCallCount);
@@ -71,6 +74,7 @@ internal sealed class FakePaymentGateway : IPaymentGateway
             "2000", "Transaction is completed, please do payment inquiry request for full payment information.", null));
     }
 
+    // Fakes Payment Inquiry.
     public Task<PaymentResult> InquireAsync(string invoiceNo, CancellationToken ct)
     {
         Interlocked.Increment(ref inquiryCallCount);
@@ -80,6 +84,7 @@ internal sealed class FakePaymentGateway : IPaymentGateway
             : Task.FromResult(InquiryResultFor(invoiceNo));
     }
 
+    // Fakes the Payment Token call.
     public async Task<PaymentSessionResult> CreatePaymentSessionAsync(
         PaymentSessionRequest request, CancellationToken cancellationToken)
     {

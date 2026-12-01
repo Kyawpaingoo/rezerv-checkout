@@ -2,8 +2,9 @@ using Application.Checkout;
 
 namespace Application.Abstractions.IServices;
 
+// Starts payments for a customer and product.
 public interface ICheckoutService
 {
-    // A repeated idempotencyKey returns the original response without calling the payment provider again.
+    // Starts a checkout; a repeated idempotency key replays the original response.
     Task<CheckoutResponse> CheckoutAsync(CheckoutRequest request, string idempotencyKey, CancellationToken ct);
 }

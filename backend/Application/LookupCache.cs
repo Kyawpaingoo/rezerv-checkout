@@ -1,21 +1,23 @@
 namespace Application;
 
-// Cache keys and lifetime for the read-heavy lookups (customers, products, saved cards).
+// Cache keys and lifetimes for customers, products and saved cards.
 public static class LookupCache
 {
-    // Customers and products are seed data and never change while the app runs.
+    // Customers and products are static seed data.
     public static readonly TimeSpan LookupDuration = TimeSpan.FromHours(1);
 
-    // Saved cards change: their key is removed when a new card is saved. This short lifetime only
-    // limits how long a stale list can last if that removal ever fails.
+    // Short lifetime in case cache removal fails.
     public static readonly TimeSpan CardsDuration = TimeSpan.FromMinutes(5);
 
     public const string AllCustomersKey = "customers:all";
     public const string AllProductsKey = "products:all";
 
+    // Cache key for one customer.
     public static string CustomerKey(int id) => $"customers:{id}";
 
+    // Cache key for one product.
     public static string ProductKey(int id) => $"products:{id}";
 
+    // Cache key for a customer's saved cards.
     public static string CustomerCardsKey(int customerId) => $"customers:{customerId}:cards";
 }

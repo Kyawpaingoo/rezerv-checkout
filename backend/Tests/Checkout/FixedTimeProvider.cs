@@ -1,7 +1,8 @@
 namespace Tests.Checkout;
 
-// A clock that always returns the same instant, so time-based values are predictable in tests.
+// Clock that always returns the same time.
 internal sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
 {
+    // Returns the fixed time.
     public override DateTimeOffset GetUtcNow() => utcNow;
 }

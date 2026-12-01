@@ -8,10 +8,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Tests.ErrorHandling;
 
+// Unit tests for ApplicationExceptionHandler.
 public class ApplicationExceptionHandlerTests
 {
     private const string ProblemJsonContentType = "application/problem+json";
 
+    // Validation error returns 400 with its message.
     [Fact]
     public async Task CheckoutValidationException_Returns400WithTheMessageAsDetail()
     {
@@ -28,6 +30,7 @@ public class ApplicationExceptionHandlerTests
         Assert.True(body.TryGetProperty("traceId", out _));
     }
 
+    // In-progress returns 409.
     [Fact]
     public async Task CheckoutInProgressException_Returns409()
     {
@@ -38,6 +41,7 @@ public class ApplicationExceptionHandlerTests
         Assert.Equal("Checkout in progress", (await ReadBodyAsync(context)).GetProperty("title").GetString());
     }
 
+    // Gateway error returns 502 without internals.
     [Fact]
     public async Task PaymentGatewayException_Returns502WithoutTheInternalMessage()
     {
@@ -50,6 +54,7 @@ public class ApplicationExceptionHandlerTests
         Assert.DoesNotContain("2C2P returned HTTP 500", detail);
     }
 
+    // Notification error returns 400 without internals.
     [Fact]
     public async Task PaymentNotificationException_Returns400WithoutTheInternalMessage()
     {
@@ -63,6 +68,7 @@ public class ApplicationExceptionHandlerTests
         Assert.DoesNotContain("JWT signature invalid", body.GetProperty("detail").GetString());
     }
 
+    // Other exceptions are not handled.
     [Fact]
     public async Task OtherException_IsLeftToTheDefault500Handler()
     {
@@ -72,6 +78,7 @@ public class ApplicationExceptionHandlerTests
         Assert.Equal(0, context.Response.Body.Length);
     }
 
+    // Runs the handler for an exception.
     private static async Task<(bool Handled, HttpContext Context)> HandleAsync(Exception exception)
     {
         var services = new ServiceCollection()
@@ -90,6 +97,7 @@ public class ApplicationExceptionHandlerTests
         return (handled, context);
     }
 
+    // Reads the response body as JSON.
     private static async Task<JsonElement> ReadBodyAsync(HttpContext context)
     {
         context.Response.Body.Position = 0;

@@ -2,10 +2,10 @@ using Domain.Entities;
 
 namespace Application.CustomerCards;
 
-/// <summary>A saved card shown in the checkout dropdown. The 2C2P customer token is never returned.</summary>
+/// <summary>A saved card shown in the checkout dropdown.</summary>
 public record CustomerCardResponse
 {
-    /// <summary>Send this as customerCardId to pay with the saved card.</summary>
+    /// <summary>Send as customerCardId to pay with this card.</summary>
     /// <example>1</example>
     public required int Id { get; init; }
 
@@ -15,6 +15,7 @@ public record CustomerCardResponse
     /// <example>2026-11-27T08:30:00Z</example>
     public required DateTime CreatedAt { get; init; }
 
+    /// <summary>Builds the response from a saved card.</summary>
     public static CustomerCardResponse From(CustomerCard card) => new()
     {
         Id = card.Id,

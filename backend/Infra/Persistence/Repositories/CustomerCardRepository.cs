@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Infra.Persistence.Repositories;
 
+// EF Core repository for saved cards.
 internal sealed class CustomerCardRepository : ICustomerCardRepository
 {
     private readonly CheckoutDbContext _dbContext;
@@ -15,8 +16,7 @@ internal sealed class CustomerCardRepository : ICustomerCardRepository
 
     private const string CustomerTokenIndex = "ux_customer_card_customer_token";
 
-    // Insert-and-catch rather than check-then-insert: two parallel notifications could both see
-    // "no card" and both insert. The unique index decides atomically.
+    // Inserts a card; returns false if it already exists (unique index).
     public async Task<bool> InsertAsync(CustomerCard card, CancellationToken ct)
     {
         _dbContext.CustomerCards.Add(card);
@@ -28,12 +28,13 @@ internal sealed class CustomerCardRepository : ICustomerCardRepository
         }
         catch (DbUpdateException ex) when (MySqlErrors.IsDuplicateKey(ex, CustomerTokenIndex))
         {
-            // Stop tracking the rejected row, or a later SaveChangesAsync in this request would retry the insert.
+            // Stop tracking the rejected row.
             _dbContext.Entry(card).State = EntityState.Detached;
             return false;
         }
     }
 
+    // Finds a card id by customer and token.
     public async Task<int?> GetIdByTokenAsync(int customerId, string customerToken, CancellationToken ct)
     {
         return await _dbContext.CustomerCards
@@ -43,7 +44,7 @@ internal sealed class CustomerCardRepository : ICustomerCardRepository
             .SingleOrDefaultAsync(ct);
     }
 
-    // Newest card first, so the most recently saved card is the first option in the dropdown.
+    // Lists a customer's cards, newest first.
     public async Task<IReadOnlyList<CustomerCard>> GetByCustomerIdAsync(int customerId, CancellationToken cancellationToken)
     {
         return await _dbContext.CustomerCards
@@ -53,8 +54,7 @@ internal sealed class CustomerCardRepository : ICustomerCardRepository
             .ToListAsync(cancellationToken);
     }
 
-    // Filtering on both ids is the ownership check. Another customer's card gives the same null as a
-    // missing card, so checkout cannot reveal which card ids exist for other customers.
+    // Gets a card only if it belongs to the customer.
     public async Task<CustomerCard?> GetForCustomerAsync(int cardId, int customerId, CancellationToken cancellationToken)
     {
         return await _dbContext.CustomerCards

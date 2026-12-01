@@ -1,5 +1,6 @@
 namespace Domain.Entities;
 
+// A customer's saved card (2C2P customer token).
 public class CustomerCard
 {
     public int Id { get; set; }

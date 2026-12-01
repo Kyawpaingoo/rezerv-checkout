@@ -1,7 +1,8 @@
 namespace Application.Abstractions.IServices;
 
+// Lock shared across app instances.
 public interface IDistributedLock
 {
-    // Returns null when another request holds the lock. Dispose the result to release the lock.
+    // Acquires a lock, or returns null if it is held; dispose to release.
     Task<IAsyncDisposable?> AcquireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken);
 }

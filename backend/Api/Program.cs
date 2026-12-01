@@ -11,8 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// The Next.js app calls this API from the browser on another origin (localhost:3000 -> localhost:5218).
-// Idempotency-Key is a custom header, so the browser sends a preflight that must allow it explicitly.
+// CORS for the Next.js frontend, including the custom Idempotency-Key header.
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options =>
     options.AddPolicy(FrontendCorsPolicy, policy => policy
@@ -37,7 +36,7 @@ builder.Services.AddSwaggerGen(options =>
 
     options.SupportNonNullableReferenceTypes();
 
-    // XML comments give Swagger the endpoint summaries and the <example> values of the DTOs.
+    // XML comments feed Swagger summaries and DTO examples.
     foreach (var xmlFile in new[] { "Api.xml", "Application.xml" })
     {
         options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, xmlFile));
@@ -46,11 +45,10 @@ builder.Services.AddSwaggerGen(options =>
 
 var app = builder.Build();
 
-// Create/upgrade the schema and insert seed data before serving requests.
+// Apply migrations and seed data before serving requests.
 await app.Services.MigrateDatabaseAsync();
 
-// Known Application exceptions → 400/409/502 (ApplicationExceptionHandler); any other exception →
-// 500 problem details; bare error status codes (e.g. unmatched route 404) → problem details.
+// Map exceptions and bare error status codes to problem details.
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
@@ -62,8 +60,7 @@ if (app.Environment.IsDevelopment())
     app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 }
 
-// No UseHttpsRedirection: the API is served over HTTP (compose, or behind a TLS-terminating tunnel), and a
-// redirect would answer 2C2P's notification POST with a 307 to a localhost HTTPS port it can't reach.
+// No HTTPS redirect: it would break 2C2P's notification POST.
 
 app.UseCors(FrontendCorsPolicy);
 
@@ -71,7 +68,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-// Plain-text Healthy / Degraded (200) or Unhealthy (503); used by the docker compose healthcheck.
+// Health endpoint used by the docker compose healthcheck.
 app.MapHealthChecks("/health");
 
 app.Run();

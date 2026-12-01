@@ -2,10 +2,12 @@ using Application.Customers;
 
 namespace Application.Abstractions.IServices;
 
+// Reads customers.
 public interface ICustomerService
 {
+    // Lists all customers.
     Task<IReadOnlyList<CustomerResponse>> GetAllAsync(CancellationToken cancellationToken);
 
-    // Returns null when the customer does not exist.
+    // Gets a customer by id, or null.
     Task<CustomerResponse?> GetByIdAsync(int id, CancellationToken cancellationToken);
 }

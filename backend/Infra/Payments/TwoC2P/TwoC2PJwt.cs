@@ -7,7 +7,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Infra.Payments.TwoC2P;
 
-// Signs 2C2P request payloads and verifies 2C2P response payloads (HS256 with the merchant secret).
+// Signs and verifies 2C2P JWT payloads (HS256).
 internal sealed class TwoC2PJwt
 {
     private readonly JsonWebTokenHandler handler = new();
@@ -16,17 +16,16 @@ internal sealed class TwoC2PJwt
 
     public TwoC2PJwt(IOptions<TwoC2POptions> options)
     {
-        // 2C2P uses the secret key's characters as the HMAC key; it is not hex-decoded.
-        // (Checked against the sample token in the 2C2P JWT docs.)
+        // The secret key's UTF-8 bytes are the HMAC key (not hex-decoded).
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.Value.SecretKey));
         signingCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
         validationParameters = new TokenValidationParameters
         {
             IssuerSigningKey = key,
-            // Only HS256 is accepted, so a token with "alg": "none" or another algorithm is rejected.
+            // Accept HS256 only.
             ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-            // 2C2P tokens carry no iss, aud or exp claims; the signature is what proves they are genuine.
+            // 2C2P tokens have no iss, aud or exp; only the signature is checked.
             ValidateIssuer = false,
             ValidateAudience = false,
             ValidateLifetime = false,
@@ -34,12 +33,14 @@ internal sealed class TwoC2PJwt
         };
     }
 
+    // Serializes and signs a payload.
     public string Sign<T>(T payload)
     {
         var json = JsonSerializer.Serialize(payload, TwoC2PJson.Options);
         return handler.CreateToken(json, signingCredentials);
     }
 
+    // Verifies a token and deserializes its payload.
     public async Task<T> ReadAsync<T>(string token)
     {
         var result = await handler.ValidateTokenAsync(token, validationParameters);

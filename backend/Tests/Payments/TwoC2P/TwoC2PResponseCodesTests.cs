@@ -3,18 +3,20 @@ using Infra.Payments.TwoC2P;
 
 namespace Tests.Payments.TwoC2P;
 
+// Unit tests for TwoC2PResponseCodes.
 public class TwoC2PResponseCodesTests
 {
+    // Response codes map to the right outcome.
     [Theory]
     [InlineData("0000", PaymentOutcome.Succeeded)]
-    // Not final yet: the bank is still processing.
+    // Not final yet.
     [InlineData("0001", PaymentOutcome.Pending)]
     [InlineData("2001", PaymentOutcome.Pending)]
-    // 2C2P has no payment for the invoice yet (customer still on the hosted page): unknown, not failed.
+    // No payment yet: treated as Pending.
     [InlineData("2002", PaymentOutcome.Pending)]
     [InlineData("4071", PaymentOutcome.Pending)]
     [InlineData("4140", PaymentOutcome.Pending)]
-    // Cancelled on the hosted page, declined, or any other code: final failure.
+    // Any other code is a failure.
     [InlineData("0003", PaymentOutcome.Failed)]
     [InlineData("4005", PaymentOutcome.Failed)]
     [InlineData("9999", PaymentOutcome.Failed)]

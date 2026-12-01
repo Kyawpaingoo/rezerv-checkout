@@ -3,12 +3,13 @@ using Infra.Persistence.Repositories;
 
 namespace Tests.Persistence;
 
-// Needs Docker. Each test uses its own customer token, so tests sharing the container don't collide.
+// Integration tests for CustomerCardRepository on real MySQL (needs Docker).
 public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MySqlFixture>
 {
     private const int SeededCustomerId = 1;
     private const int OtherSeededCustomerId = 2;
 
+    // New token saves the card.
     [Fact]
     public async Task InsertAsync_NewToken_SavesTheCard()
     {
@@ -20,6 +21,7 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         Assert.Contains(cards, c => c.CustomerToken == token);
     }
 
+    // Same token twice keeps one card.
     [Fact]
     public async Task InsertAsync_SameTokenTwice_ReturnsFalseAndKeepsOneCard()
     {
@@ -32,6 +34,7 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         Assert.Single(cards, c => c.CustomerToken == token);
     }
 
+    // Parallel inserts save the card once.
     [Fact]
     public async Task InsertAsync_InParallel_SavesTheCardOnce()
     {
@@ -43,16 +46,18 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         Assert.Single(await GetCardsAsync(SeededCustomerId), c => c.CustomerToken == token);
     }
 
+    // Same token is allowed for another customer.
     [Fact]
     public async Task InsertAsync_SameTokenForAnotherCustomer_IsAllowed()
     {
-        // The unique index is (customer_id, customer_token), not the token alone.
+        // Unique per customer, not per token.
         var token = NewToken();
         await InsertAsync(NewCard(SeededCustomerId, token));
 
         Assert.True(await InsertAsync(NewCard(OtherSeededCustomerId, token)));
     }
 
+    // Finds only the given customer's card.
     [Fact]
     public async Task GetIdByTokenAsync_FindsOnlyThatCustomersCard()
     {
@@ -68,18 +73,21 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         Assert.Null(await repository.GetIdByTokenAsync(SeededCustomerId, NewToken(), CancellationToken.None));
     }
 
+    // Inserts a card with a fresh DbContext.
     private async Task<bool> InsertAsync(CustomerCard card)
     {
         await using var db = mySql.CreateDbContext();
         return await new CustomerCardRepository(db).InsertAsync(card, CancellationToken.None);
     }
 
+    // Lists a customer's cards.
     private async Task<IReadOnlyList<CustomerCard>> GetCardsAsync(int customerId)
     {
         await using var db = mySql.CreateDbContext();
         return await new CustomerCardRepository(db).GetByCustomerIdAsync(customerId, CancellationToken.None);
     }
 
+    // Builds a new card.
     private static CustomerCard NewCard(int customerId, string token) => new()
     {
         CustomerId = customerId,
@@ -88,5 +96,6 @@ public class CustomerCardRepositoryTests(MySqlFixture mySql) : IClassFixture<MyS
         CreatedAt = DateTime.UtcNow,
     };
 
+    // Creates a unique token.
     private static string NewToken() => Guid.NewGuid().ToString("N");
 }

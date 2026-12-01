@@ -1,8 +1,6 @@
 namespace Infra.Payments.TwoC2P;
 
-// Names for the channelCode 2C2P sends in the backend notification and Payment Inquiry. For cards it
-// is the card scheme (MA, VI, ...); for other methods it can be the scheme or the channel code from
-// 2C2P's Payment Channel list, so both appear. Only for display: the raw code is what we store.
+// Display names for 2C2P channel codes.
 internal static class TwoC2PPaymentChannels
 {
     private static readonly Dictionary<string, string> Names = new(StringComparer.OrdinalIgnoreCase)
@@ -36,7 +34,7 @@ internal static class TwoC2PPaymentChannels
         ["AO"] = "Atome",
     };
 
-    // A code we don't know is shown as 2C2P sent it rather than hidden.
+    // Returns the display name, or the code itself if unknown.
     public static string GetName(string channelCode) =>
         Names.TryGetValue(channelCode, out var name) ? name : channelCode;
 }

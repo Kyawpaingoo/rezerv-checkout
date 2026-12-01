@@ -4,10 +4,10 @@ using StackExchange.Redis;
 
 namespace Infra.Redis;
 
+// Distributed lock backed by Redis.
 internal sealed class RedisDistributedLock : IDistributedLock
 {
-    // Deletes the key only if it still holds our token. If our lock expired and another request
-    // took it, a plain DEL would remove their lock; this script leaves it alone.
+    // Deletes the key only if we still own it.
     private const string ReleaseScript =
         "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
 
@@ -20,13 +20,14 @@ internal sealed class RedisDistributedLock : IDistributedLock
         _logger = logger;
     }
 
+    // Tries to take the lock; null if someone else holds it.
     public async Task<IAsyncDisposable?> AcquireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken)
     {
         var ownerToken = Guid.NewGuid().ToString("N");
 
         try
         {
-            // SET key token NX PX ttl: only succeeds when nobody holds the key.
+            // SET NX: succeeds only if nobody holds the key.
             var acquired = await _redis.GetDatabase()
                 .StringSetAsync(key, ownerToken, ttl, When.NotExists)
                 .WaitAsync(cancellationToken);
@@ -35,13 +36,13 @@ internal sealed class RedisDistributedLock : IDistributedLock
         }
         catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
-            // Redis down must not block payments: carry on without the lock.
-            // The unique index on transaction.idempotency_key still stops a second transaction.
+            // Redis down: continue without a lock; the DB unique index still protects us.
             _logger.LogWarning(ex, "Redis unavailable, continuing without lock {LockKey}", key);
             return new NoLockHandle();
         }
     }
 
+    // Releases a held Redis lock on dispose.
     private sealed class RedisLockHandle : IAsyncDisposable
     {
         private readonly IConnectionMultiplexer _redis;
@@ -57,7 +58,7 @@ internal sealed class RedisDistributedLock : IDistributedLock
             _ownerToken = ownerToken;
         }
 
-        // No cancellation token on purpose: the lock must be released even if the request was cancelled.
+        // Releases the lock, even if the request was cancelled.
         public async ValueTask DisposeAsync()
         {
             try
@@ -72,8 +73,10 @@ internal sealed class RedisDistributedLock : IDistributedLock
         }
     }
 
+    // Placeholder handle used when Redis is down.
     private sealed class NoLockHandle : IAsyncDisposable
     {
+        // Nothing to release.
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

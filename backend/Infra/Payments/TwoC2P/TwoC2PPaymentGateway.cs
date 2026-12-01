@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 
 namespace Infra.Payments.TwoC2P;
 
-// 2C2P Payment API v4.3. Called through a typed HttpClient (BaseAddress = TwoC2POptions.BaseUrl).
+// IPaymentGateway implementation for the 2C2P Payment API v4.3.
 internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 {
     public const string Name = "2C2P";
@@ -38,8 +38,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 
     public string ProviderName => Name;
 
-    // No automatic retry here: checkout decides what happens after a failure, because it owns the
-    // idempotency rules (a blind retry would ask 2C2P twice for the same invoiceNo).
+    // Requests a Payment Token; no retry here, checkout handles failures.
     public async Task<PaymentSessionResult> CreatePaymentSessionAsync(
         PaymentSessionRequest request, CancellationToken cancellationToken)
     {
@@ -51,8 +50,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 
             if (envelope.Payload is null)
             {
-                // Unsigned body: 2C2P rejected the request before creating a token. It is safe to act on
-                // without a signature because we only ever treat it as a failure, never as a success.
+                // Unsigned rejection: safe to treat as a failure.
                 return LogAndReturnFailure(request.InvoiceNo, envelope.RespCode, envelope.RespDesc);
             }
 
@@ -76,6 +74,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         }
     }
 
+    // Charges a saved card with Do Payment.
     public async Task<SavedCardPaymentResult> PaySavedCardAsync(SavedCardPaymentRequest request, CancellationToken ct)
     {
         var doPaymentRequest = new DoPaymentRequest
@@ -98,11 +97,11 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 
         if (respCode != TwoC2PResponseCodes.RedirectRequired)
         {
-            // 2000 and every other code: the caller confirms the outcome with Payment Inquiry.
+            // Any other code: the caller confirms with Payment Inquiry.
             return new SavedCardPaymentResult(respCode, respDesc, RedirectUrl: null);
         }
 
-        // We send the customer's browser to this URL, so it must be a real https address.
+        // The 3-D Secure URL must be absolute https.
         if (!Uri.TryCreate(response.Data, UriKind.Absolute, out var threeDSecureUrl)
             || threeDSecureUrl.Scheme != Uri.UriSchemeHttps)
         {
@@ -112,6 +111,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         return new SavedCardPaymentResult(respCode, respDesc, threeDSecureUrl.AbsoluteUri);
     }
 
+    // Asks Payment Inquiry for an invoice's result.
     public async Task<PaymentResult> InquireAsync(string invoiceNo, CancellationToken ct)
     {
         var inquiryRequest = new PaymentInquiryRequest
@@ -124,7 +124,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         var envelope = await PostSignedAsync(PaymentInquiryPath, inquiryRequest, ct);
         if (envelope.Payload is null)
         {
-            // Unlike a rejected Payment Token, an unsigned answer here can't settle the payment either way.
+            // An unsigned answer cannot settle the payment.
             throw new PaymentGatewayException(
                 $"2C2P Payment Inquiry was rejected without a signed result ({envelope.RespCode} {envelope.RespDesc}).");
         }
@@ -139,7 +139,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
             throw new PaymentGatewayException("2C2P Payment Inquiry result could not be read.", ex);
         }
 
-        // E.g. "transaction not found" carries no amount: we can't check it, so it decides nothing.
+        // Missing fields (e.g. no amount) cannot be trusted.
         var result = ToPaymentResult(response)
             ?? throw new PaymentGatewayException(
                 $"2C2P Payment Inquiry result is missing required fields ({response.RespCode} {response.RespDesc}).");
@@ -150,8 +150,10 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         return result;
     }
 
+    // Returns a readable name for a channel code.
     public string GetPaymentMethodName(string channelCode) => TwoC2PPaymentChannels.GetName(channelCode);
 
+    // Verifies and reads a backend notification payload.
     public async Task<PaymentResult> ReadPaymentResultAsync(string payload, CancellationToken ct)
     {
         PaymentResultPayload response;
@@ -161,8 +163,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         }
         catch (Exception ex) when (ex is PaymentGatewayException or JsonException)
         {
-            // ReadAsync throws PaymentGatewayException for a bad signature. For an incoming
-            // notification that means "reject the caller", not "provider unavailable".
+            // A bad signature rejects the caller.
             throw new PaymentNotificationException("2C2P payment result could not be verified.", ex);
         }
 
@@ -171,7 +172,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
     }
 
     #region Private Methods
-    // Null when a field we need to match the transaction is missing.
+    // Maps a 2C2P payload to a PaymentResult; null if required fields are missing.
     private static PaymentResult? ToPaymentResult(PaymentResultPayload response)
     {
         if (response.InvoiceNo is null || response.Amount is null
@@ -193,6 +194,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
             response.CustomerToken);
     }
 
+    // Builds the Payment Token request for the session mode.
     private PaymentTokenRequest BuildPaymentTokenRequest(PaymentSessionRequest request)
     {
         var tokenRequest = new PaymentTokenRequest
@@ -208,17 +210,17 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
 
         return request.Mode switch
         {
-            // No paymentChannel: the hosted page shows every method enabled for the merchant.
+            // Show every payment method.
             PaymentSessionMode.AnyMethod => tokenRequest,
 
-            // Card only, with the save-card checkbox; 2C2P returns a customerToken in the notification.
+            // Cards only, with the save-card option.
             PaymentSessionMode.CardWithSaveOption => tokenRequest with
             {
                 PaymentChannel = [CreditCardChannel],
                 Tokenize = true
             },
 
-            // Pay with the stored token only; no hosted page and no 3DS challenge.
+            // Saved card token only, no hosted page.
             PaymentSessionMode.SavedCard => tokenRequest with
             {
                 PaymentChannel = [CreditCardChannel],
@@ -231,6 +233,7 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         };
     }
 
+    // Returns the saved card token or throws if missing.
     private static string RequireSavedCardToken(PaymentSessionRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.SavedCardToken))
@@ -241,13 +244,14 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         return request.SavedCardToken;
     }
 
-    // Every 2C2P call except Do Payment: { "payload": "<JWT>" } both ways.
+    // Posts a signed JWT payload and returns the envelope.
     private Task<TwoC2PEnvelope> PostSignedAsync<T>(string path, T payload, CancellationToken cancellationToken)
     {
         var body = new TwoC2PEnvelope { Payload = _jwt.Sign(payload) };
         return PostJsonAsync<TwoC2PEnvelope, TwoC2PEnvelope>(path, body, cancellationToken);
     }
 
+    // Posts JSON and maps HTTP errors to PaymentGatewayException.
     private async Task<TResponse> PostJsonAsync<TRequest, TResponse>(
         string path, TRequest body, CancellationToken cancellationToken)
     {
@@ -269,11 +273,12 @@ internal sealed class TwoC2PPaymentGateway : IPaymentGateway
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // HttpClient reports its own timeout as a cancellation; only a real caller cancel should pass through.
+            // HttpClient timeout, not a caller cancel.
             throw new PaymentGatewayException($"2C2P request to {path} timed out.", ex);
         }
     }
 
+    // Logs a rejected Payment Token and returns a failed result.
     private PaymentSessionResult LogAndReturnFailure(string invoiceNo, string? respCode, string? respDesc)
     {
         var code = respCode ?? TwoC2PResponseCodes.Unknown;

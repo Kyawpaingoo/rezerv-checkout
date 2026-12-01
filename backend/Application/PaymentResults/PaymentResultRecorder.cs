@@ -7,9 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Application.PaymentResults;
 
-// Applies a verified PaymentResult (backend notification or Payment Inquiry) to its transaction.
-// Every step is idempotent on its own (conditional UPDATE, unique card index), so a repeated or
-// parallel result, or a retry after a crash halfway, never pays twice or saves a card twice.
+// Applies verified payment results to transactions; every step is idempotent.
 public class PaymentResultRecorder : IPaymentResultRecorder
 {
     private const string MismatchCode = "MISMATCH";
@@ -35,6 +33,7 @@ public class PaymentResultRecorder : IPaymentResultRecorder
         _logger = logger;
     }
 
+    // Records a verified result on its transaction.
     public async Task RecordAsync(Transaction transaction, PaymentResult result, CancellationToken ct)
     {
         if (!MatchesTransaction(result, transaction))
@@ -46,7 +45,7 @@ public class PaymentResultRecorder : IPaymentResultRecorder
         switch (result.Outcome)
         {
             case PaymentOutcome.Pending:
-                // Not final yet: leave the row Pending so a later Succeeded or Failed can still apply.
+                // Not final yet: leave it Pending.
                 _logger.LogInformation("Transaction {InvoiceNo} is still pending at the provider ({RespCode})",
                     transaction.InvoiceNo, result.RespCode);
                 return;
@@ -65,11 +64,12 @@ public class PaymentResultRecorder : IPaymentResultRecorder
     }
 
     #region Private Methods
-    // decimal equality ignores trailing zeros, so the provider's 25.00000 equals our stored 25.00.
+    // Checks the result's amount and currency match the transaction.
     private static bool MatchesTransaction(PaymentResult result, Transaction transaction) =>
         result.Amount == transaction.Amount
         && string.Equals(result.Currency, transaction.Currency, StringComparison.Ordinal);
 
+    // Marks the transaction failed when amount or currency differ.
     private async Task RecordMismatchAsync(Transaction transaction, PaymentResult result, CancellationToken ct)
     {
         _logger.LogError(
@@ -79,6 +79,7 @@ public class PaymentResultRecorder : IPaymentResultRecorder
         await _transactionRepository.MarkFailedIfPendingAsync(transaction.Id, MismatchCode, MismatchDescription, ct);
     }
 
+    // Marks the transaction Failed.
     private async Task RecordFailureAsync(Transaction transaction, PaymentResult result, CancellationToken ct)
     {
         var updated = await _transactionRepository.MarkFailedIfPendingAsync(
@@ -87,7 +88,7 @@ public class PaymentResultRecorder : IPaymentResultRecorder
         LogOutcome(transaction.InvoiceNo, updated, TransactionStatus.Failed);
     }
 
-    // True when the transaction is Succeeded, whether this result or an earlier copy set it.
+    // Marks the transaction Succeeded; true if it is now Succeeded.
     private async Task<bool> RecordSuccessAsync(Transaction transaction, PaymentResult result, CancellationToken ct)
     {
         var paidAt = _timeProvider.GetUtcNow().UtcDateTime;
@@ -95,22 +96,20 @@ public class PaymentResultRecorder : IPaymentResultRecorder
 
         LogOutcome(transaction.InvoiceNo, updated, TransactionStatus.Succeeded);
 
-        // A duplicate of a success still goes on to save the card, in case the first copy failed
-        // between the status update and the card insert.
+        // A duplicate success still saves the card, in case the first one failed midway.
         return updated || transaction.Status == TransactionStatus.Succeeded;
     }
 
+    // Saves the card for future payments when requested.
     private async Task SaveCardAsync(Transaction transaction, PaymentResult result, CancellationToken ct)
     {
-        // A saved-card payment was charged with a card we already have, even if the result echoes a
-        // token back. Only a new-card payment (Recurring, "save card" ticked) saves a card.
+        // Paid with a saved card: nothing new to save.
         if (transaction.CustomerCardId is not null)
         {
             return;
         }
 
-        // Only a card payment with "save card" ticked carries a token. IsNullOrEmpty because a
-        // provider may send "" instead of leaving the field out.
+        // No token means the customer did not choose to save the card.
         if (string.IsNullOrEmpty(result.CustomerToken) || string.IsNullOrEmpty(result.MaskedCardNo))
         {
             return;
@@ -118,14 +117,14 @@ public class PaymentResultRecorder : IPaymentResultRecorder
 
         var cardId = await AddOrFindCardAsync(transaction.CustomerId, result.CustomerToken, result.MaskedCardNo, ct);
 
-        // The row was inserted before the card existed, so link it now. Conditional on "no card yet", so
-        // two copies of this result arriving together link it once.
+        // Link the new card to the transaction once.
         if (await _transactionRepository.LinkCardIfUnsetAsync(transaction.Id, cardId, ct))
         {
             _logger.LogInformation("Transaction {InvoiceNo} linked to card {CardId}", transaction.InvoiceNo, cardId);
         }
     }
 
+    // Inserts the card, or finds the existing one; returns its id.
     private async Task<int> AddOrFindCardAsync(int customerId, string customerToken, string maskedCardNo, CancellationToken ct)
     {
         var card = new CustomerCard
@@ -138,20 +137,21 @@ public class PaymentResultRecorder : IPaymentResultRecorder
 
         if (await _customerCardRepository.InsertAsync(card, ct))
         {
-            // The cached card list for this customer doesn't include the new card yet.
+            // Clear the stale cached card list.
             await _cache.RemoveAsync(LookupCache.CustomerCardsKey(customerId), ct);
 
-            // The masked number only: the customer token is a credential and is never logged.
+            // Never log the customer token.
             _logger.LogInformation("Saved card {MaskedCardNo} for customer {CustomerId}", maskedCardNo, customerId);
             return card.Id;
         }
 
-        // Already saved: by an earlier copy of this result, or by an earlier payment with the same card.
+        // Already saved earlier: look up its id.
         return await _customerCardRepository.GetIdByTokenAsync(customerId, customerToken, ct)
             ?? throw new InvalidOperationException(
                 $"Card of customer {customerId} was rejected as a duplicate but could not be found.");
     }
 
+    // Logs whether the status changed.
     private void LogOutcome(string invoiceNo, bool updated, TransactionStatus newStatus)
     {
         if (updated)

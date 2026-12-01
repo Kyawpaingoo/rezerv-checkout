@@ -9,7 +9,7 @@ using Tests.Checkout;
 
 namespace Tests.Notifications;
 
-// PaymentNotificationService against in-memory fakes: no Docker needed.
+// Unit tests for PaymentNotificationService using in-memory fakes.
 public class PaymentNotificationServiceTests
 {
     private const int CustomerId = 1;
@@ -36,6 +36,7 @@ public class PaymentNotificationServiceTests
             paymentGateway, transactions, recorder, NullLogger<PaymentNotificationService>.Instance);
     }
 
+    // Success saves the provider details.
     [Fact]
     public async Task Success_MarksSucceededWithTheProviderDetails()
     {
@@ -53,6 +54,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cards.All);
     }
 
+    // Token saves the card and clears the cache.
     [Fact]
     public async Task Success_WithACustomerToken_SavesTheCardAndClearsTheCardsCache()
     {
@@ -68,6 +70,7 @@ public class PaymentNotificationServiceTests
         Assert.Equal(LookupCache.CustomerCardsKey(CustomerId), Assert.Single(cache.RemovedKeys));
     }
 
+    // Token links the new card.
     [Fact]
     public async Task Success_WithACustomerToken_LinksTheTransactionToTheNewCard()
     {
@@ -79,6 +82,7 @@ public class PaymentNotificationServiceTests
         Assert.Equal(Assert.Single(cards.All).Id, transaction.CustomerCardId);
     }
 
+    // No token links no card.
     [Fact]
     public async Task Success_WithoutACustomerToken_LinksNoCard()
     {
@@ -90,6 +94,7 @@ public class PaymentNotificationServiceTests
         Assert.Null(transaction.CustomerCardId);
     }
 
+    // Known token links the existing card.
     [Fact]
     public async Task Success_WithATokenTheCustomerAlreadySaved_LinksTheExistingCard()
     {
@@ -109,6 +114,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cache.RemovedKeys);
     }
 
+    // Saved-card payment keeps its card.
     [Fact]
     public async Task Success_ForASavedCardPayment_KeepsTheCardItWasChargedWith()
     {
@@ -124,6 +130,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cache.RemovedKeys);
     }
 
+    // Saved-card payment saves no new card.
     [Fact]
     public async Task Success_ForASavedCardPayment_WithTheSameToken_SavesNoCard()
     {
@@ -144,6 +151,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cache.RemovedKeys);
     }
 
+    // Empty token saves no card.
     [Fact]
     public async Task Success_WithAnEmptyCustomerToken_SavesNoCard()
     {
@@ -156,6 +164,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cache.RemovedKeys);
     }
 
+    // Duplicate success saves the card once.
     [Fact]
     public async Task DuplicateSuccess_SavesTheCardOnceAndKeepsTheFirstPaidAt()
     {
@@ -172,6 +181,7 @@ public class PaymentNotificationServiceTests
         Assert.Single(cache.RemovedKeys);
     }
 
+    // Duplicate success recovers a missing card.
     [Fact]
     public async Task DuplicateSuccess_AfterACrashBeforeTheCardWasSaved_SavesTheCard()
     {
@@ -185,6 +195,7 @@ public class PaymentNotificationServiceTests
         Assert.Single(cards.All);
     }
 
+    // Decline marks failed and saves no card.
     [Fact]
     public async Task Decline_MarksFailedWithTheProviderReasonAndSavesNoCard()
     {
@@ -205,6 +216,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cards.All);
     }
 
+    // Pending result leaves it Pending.
     [Fact]
     public async Task PendingResult_LeavesThePaymentPendingSoALaterSuccessCanStillApply()
     {
@@ -228,6 +240,7 @@ public class PaymentNotificationServiceTests
         Assert.Equal(TransactionStatus.Succeeded, transaction.Status);
     }
 
+    // Amount or currency mismatch marks failed.
     [Theory]
     [InlineData("1.00", Currency)]
     [InlineData("120.00", "THB")]
@@ -247,6 +260,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cards.All);
     }
 
+    // Extra decimal places still match.
     [Fact]
     public async Task AmountWithMoreDecimalPlaces_StillMatches()
     {
@@ -258,6 +272,7 @@ public class PaymentNotificationServiceTests
         Assert.Equal(TransactionStatus.Succeeded, transaction.Status);
     }
 
+    // Success after failure changes nothing.
     [Fact]
     public async Task SuccessForAFailedTransaction_LeavesItFailedAndSavesNoCard()
     {
@@ -273,6 +288,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cards.All);
     }
 
+    // Unknown invoice changes nothing.
     [Fact]
     public async Task UnknownInvoice_ChangesNothing()
     {
@@ -285,6 +301,7 @@ public class PaymentNotificationServiceTests
         Assert.Empty(cards.All);
     }
 
+    // Invalid signature throws and changes nothing.
     [Fact]
     public async Task InvalidSignature_ThrowsAndChangesNothing()
     {
@@ -297,6 +314,7 @@ public class PaymentNotificationServiceTests
         Assert.Equal(TransactionStatus.Pending, transaction.Status);
     }
 
+    // Adds a Pending transaction.
     private Transaction SeedPendingTransaction()
     {
         var transaction = new Transaction
@@ -315,6 +333,7 @@ public class PaymentNotificationServiceTests
         return transaction;
     }
 
+    // Builds a successful payment result.
     private static PaymentResult SuccessResult(string? customerToken) => new(
         InvoiceNo, Amount, Currency, PaymentOutcome.Succeeded, "0000", "Transaction is successful.",
         PaymentChannel: "CC", MaskedCardNo, ProviderRef: "tran-ref-1", customerToken);
